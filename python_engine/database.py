@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from supabase_client import supabase
@@ -70,8 +70,10 @@ class TransferResolver:
             self.transferred = set()
 
     def credited_agent(self, agent_code: str, on_date: Optional[str]) -> str:
-        if agent_code.upper() not in self.transferred or not on_date:
+        if agent_code.upper() not in self.transferred:
             return agent_code
+        if not on_date:  # no usable submission date: use today (Malaysia), as the old importer did
+            on_date = (datetime.now(timezone.utc) + timedelta(hours=8)).date().isoformat()
         key = (agent_code, on_date[:10])
         if key not in self._cache:
             try:
@@ -90,21 +92,27 @@ def upsert_rows(table: str, rows: List[dict], on_conflict: str, client=None) -> 
     All rows must have the same keys (PostgREST requirement for bulk upserts).
     Returns (rows_saved, error_messages).
     """
+    saved_keys, errors = _upsert_keys(table, rows, on_conflict, client)
+    return len(saved_keys), errors
+
+
+def _upsert_keys(table: str, rows: List[dict], on_conflict: str, client=None) -> Tuple[List[Any], List[str]]:
+    """Like upsert_rows, but returns the conflict keys that were saved."""
     if not rows:
-        return 0, []
+        return [], []
     db = client or require_client()
     keys = set(rows[0])
     assert all(set(r) == keys for r in rows), "bulk upsert rows must share the same keys"
     try:
         db.table(table).upsert(rows, on_conflict=on_conflict).execute()
-        return len(rows), []
+        return [r.get(on_conflict) for r in rows], []
     except Exception as batch_error:
         logger.warning("Batch upsert of %d rows failed (%s); retrying row by row", len(rows), batch_error)
-    saved, errors = 0, []
+    saved, errors = [], []
     for row in rows:
         try:
             db.table(table).upsert(row, on_conflict=on_conflict).execute()
-            saved += 1
+            saved.append(row.get(on_conflict))
         except Exception as exc:
             errors.append(f"{row.get(on_conflict)}: {exc}")
     return saved, errors
@@ -120,7 +128,8 @@ class BatchWriter:
     def __init__(self, table: str, key: str, batch_size: int = 500, client=None):
         self.table, self.key, self.batch_size, self.client = table, key, batch_size, client
         self.buffer: Dict[str, dict] = {}
-        self.saved = 0
+        self.saved = 0              # rows written (a key written in two batches counts twice)
+        self.saved_keys: set = set()  # distinct keys now in the table from this import
         self.duplicates_merged = 0
         self.errors: List[str] = []
 
@@ -135,8 +144,9 @@ class BatchWriter:
     def flush(self) -> None:
         if not self.buffer:
             return
-        saved, errors = upsert_rows(self.table, list(self.buffer.values()), self.key, client=self.client)
-        self.saved += saved
+        saved, errors = _upsert_keys(self.table, list(self.buffer.values()), self.key, client=self.client)
+        self.saved += len(saved)
+        self.saved_keys.update(saved)
         self.errors.extend(errors)
         self.buffer = {}
 

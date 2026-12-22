@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -19,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 LOCAL_FILE = Path(__file__).parent / "uploads" / "history.json"
 _lock = threading.Lock()
+
+
+def _is_missing_table(exc: Exception) -> bool:
+    text = str(exc)
+    return any(marker in text for marker in ("PGRST205", "42P01", "does not exist", "Could not find the table"))
 
 
 def _now() -> str:
@@ -47,16 +53,25 @@ class HistoryStore:
     def __init__(self, client=None):
         self.client = client
         self._use_db: Optional[bool] = None
+        # Final status of jobs whose history row could not be written (DB hiccup):
+        # kept in memory so the status endpoint still reports the real outcome.
+        self._final: Dict[str, Dict[str, Any]] = {}
 
     # -- backend selection -------------------------------------------------
     def _db_available(self) -> bool:
+        """Use Supabase unless the upload_history table does not exist. A temporary error
+        (network, timeout) is not cached, so the next call checks again."""
         if self._use_db is None:
             try:
                 (self.client or require_client()).table("upload_history").select("id").limit(1).execute()
                 self._use_db = True
             except Exception as exc:
-                logger.warning("upload_history table unavailable (%s); using local %s", exc, LOCAL_FILE)
-                self._use_db = False
+                if _is_missing_table(exc):
+                    logger.warning("upload_history table does not exist; using local %s", LOCAL_FILE)
+                    self._use_db = False
+                else:
+                    logger.warning("upload_history check failed (%s); will retry", exc)
+                    return True  # assume the DB; the operation itself reports/handles the error
         return self._use_db
 
     # -- local JSON fallback -----------------------------------------------
@@ -69,6 +84,8 @@ class HistoryStore:
             return []
         rows = []
         for e in data if isinstance(data, list) else []:
+            if not isinstance(e, dict) or not e.get("id"):
+                continue
             # accept both the new row shape and the legacy API shape
             rows.append({
                 "id": e.get("id"), "type": e.get("type"), "file_name": e.get("file_name") or e.get("fileName"),
@@ -98,22 +115,30 @@ class HistoryStore:
         self._update(job_id, {"progress": int(progress), "stage": stage})
 
     def finish(self, job_id: str, records: int, details: Dict[str, Any]) -> None:
-        self._update(job_id, {"status": "success", "progress": 100, "stage": "Complete", "records": int(records),
-                              "details": details, "finished_at": _now()})
+        self._final_update(job_id, {"status": "success", "progress": 100, "stage": "Complete",
+                                    "records": int(records), "details": details, "finished_at": _now()})
 
     def fail(self, job_id: str, error: str, details: Optional[Dict[str, Any]] = None) -> None:
-        self._update(job_id, {"status": "error", "progress": 0, "stage": "Failed", "error": error[:2000],
-                              "details": details or {}, "finished_at": _now()})
+        self._final_update(job_id, {"status": "error", "progress": 0, "stage": "Failed", "error": error[:2000],
+                                    "details": details or {}, "finished_at": _now()})
 
     def get(self, job_id: str) -> Optional[Dict[str, Any]]:
-        if self._db_available():
-            res = (self.client or require_client()).table("upload_history").select("*").eq("id", job_id).limit(1).execute()
-            return _to_api(res.data[0]) if res.data else None
-        with _lock:
-            for r in self._read_local():
-                if r["id"] == job_id:
-                    return _to_api(r)
-        return None
+        entry = None
+        try:
+            if self._db_available():
+                res = (self.client or require_client()).table("upload_history").select("*") \
+                    .eq("id", job_id).limit(1).execute()
+                entry = _to_api(res.data[0]) if res.data else None
+            else:
+                with _lock:
+                    entry = next((_to_api(r) for r in self._read_local() if r["id"] == job_id), None)
+        except Exception as exc:
+            if job_id not in self._final:
+                raise
+            logger.warning("Could not read history for %s (%s); using in-memory status", job_id, exc)
+        if job_id in self._final:
+            entry = {**(entry or _to_api({"id": job_id})), **_to_api({"id": job_id, **self._final[job_id]})}
+        return entry
 
     def list(self, limit: int = 20, status: Optional[str] = None, type: Optional[str] = None) -> List[Dict[str, Any]]:
         """Newest first. Optional filters: status (success/error/processing), type (report_316/master_import)."""
@@ -158,16 +183,27 @@ class HistoryStore:
             row = {k: v for k, v in row.items() if k != "uploaded_by"}
             self._write_local([row] + rows)
 
-    def _update(self, job_id: str, changes: Dict[str, Any]) -> None:
+    def _final_update(self, job_id: str, changes: Dict[str, Any], attempts: int = 3) -> None:
+        """Record a job's final status, retrying so it is not left 'processing' after a DB blip."""
+        for attempt in range(attempts):
+            if self._update(job_id, changes):
+                self._final.pop(job_id, None)
+                return
+            time.sleep(0.5 * (2 ** attempt))
+        self._final[job_id] = changes
+
+    def _update(self, job_id: str, changes: Dict[str, Any]) -> bool:
         try:
             if self._db_available():
                 (self.client or require_client()).table("upload_history").update(changes).eq("id", job_id).execute()
-                return
+                return True
             with _lock:
                 rows = self._read_local()
                 for r in rows:
                     if r["id"] == job_id:
                         r.update(changes)
                 self._write_local(rows)
+            return True
         except Exception as exc:  # history must never break an import
             logger.error("Could not update history for %s: %s", job_id, exc)
+            return False

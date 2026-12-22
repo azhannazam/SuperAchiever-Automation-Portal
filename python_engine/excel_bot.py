@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from database import BatchWriter, TransferResolver, fetch_all, now_iso, require_client
 from excel_reader import open_table, row_dict
-from normalize import (date_to_db, norm_code, norm_header, norm_text, parse_date, parse_entry_month,
+from normalize import (date_to_db, is_blank, norm_code, norm_header, norm_text, parse_date, parse_entry_month,
                        parse_frequency, parse_number)
 
 logger = logging.getLogger(__name__)
@@ -27,15 +27,21 @@ class ImportFailed(Exception):
     """The file could not be imported (wrong format, missing columns, ...)."""
 
 
-# Target -> accepted header names (compared after norm_header: upper-case, '_' '.' etc. -> space).
+# Target -> accepted header names, MOST SPECIFIC FIRST (compared after norm_header:
+# upper-case, '_' '.' etc. -> space). An earlier alias beats a later one wherever the
+# columns sit in the sheet, e.g. "AGENT CODE" wins over a column just called "AGENT".
 EXACT_ALIASES: Dict[str, List[str]] = {
-    "PROPOSALNO": ["PROPOSALNO", "PROPOSAL NO", "PROPOSAL NUMBER", "NO PROPOSAL", "PROPOSAL"],
+    "PROPOSALNO": ["PROPOSALNO", "PROPOSAL NO", "PROPOSAL NUMBER", "NO PROPOSAL", "PROPOSAL",
+                   "POLICY NO", "POLICY NUMBER", "POLICYNO", "POLICY"],
     "AGENT_CODE": ["AGENT CODE", "AGENTCODE", "AGENT ID", "AGENT NO", "AGENT"],
     "AGENT_NAME": ["AGENT NAME"],
-    "AFYC": ["AFYC"],
-    "PROPOSAL_STATUS": ["PROPOSAL STATUS", "STATUS", "POLICY STATUS", "POLY STATUS"],
+    # AFYC is preferred; a plain premium column is only used when there is no AFYC column.
+    "AFYC": ["AFYC", "ANNUALISED FIRST YEAR COMMISSION", "ANNUALIZED FIRST YEAR COMMISSION",
+             "PREMIUM", "ANNUAL PREMIUM", "MODAL PREMIUM"],
+    "PROPOSAL_STATUS": ["PROPOSAL STATUS", "POLICY STATUS", "POLY STATUS", "STATUS"],
     "ENTRY_DATE": ["ENTRY DATE", "SUBMISSION DATE", "PROPOSAL RECEIVED DATE", "RECEIVED DATE"],
-    "RISK_COMMENCEMENT_DATE": ["RISK COMMENCEMENT DATE", "COMMENCEMENT DATE", "ENFORCE DATE", "EFFECTIVE DATE"],
+    "RISK_COMMENCEMENT_DATE": ["RISK COMMENCEMENT DATE", "COMMENCEMENT DATE", "ENFORCE DATE", "INFORCE DATE",
+                               "IN FORCE DATE", "EFFECTIVE DATE", "ISSUE DATE"],
     "PRODUCT_NAME": ["PRODUCT NAME", "PRODUCT"],
     "PAYMENT_FREQUENCY": ["PAYMENT FREQUENCY", "FREQUENCY", "PAY FREQ", "PAYMENT TERM", "PREMIUM FREQUENCY",
                           "PAYMENT MODE", "FREQ"],
@@ -45,13 +51,13 @@ EXACT_ALIASES: Dict[str, List[str]] = {
 # Fallback "header contains ..." rules, with words that must NOT appear (avoids e.g.
 # AGENT_CODE grabbing "AGENT NAME", or STATUS grabbing "AGENT STATUS").
 CONTAINS_RULES: Dict[str, tuple] = {
-    "PROPOSALNO": (["PROPOSAL NO", "PROPOSALNO"], ["DATE", "STATUS"]),
+    "PROPOSALNO": (["PROPOSAL NO", "PROPOSALNO", "POLICY NO"], ["DATE", "STATUS"]),
     "AGENT_CODE": (["AGENT CODE", "AGENTCODE", "AGENT ID"], ["NAME", "LEADER", "INTRODUCER"]),
     "AGENT_NAME": (["AGENT NAME"], ["LEADER", "INTRODUCER"]),
     "AFYC": (["AFYC"], []),
     "PROPOSAL_STATUS": (["PROPOSAL STATUS", "POLICY STATUS", "STATUS"], ["AGENT", "DATE", "LEADER"]),
     "ENTRY_DATE": (["ENTRY DATE", "SUBMISSION DATE", "RECEIVED DATE"], []),
-    "RISK_COMMENCEMENT_DATE": (["COMMENCEMENT DATE", "ENFORCE DATE", "EFFECTIVE DATE"], []),
+    "RISK_COMMENCEMENT_DATE": (["COMMENCEMENT DATE", "ENFORCE DATE", "INFORCE DATE", "EFFECTIVE DATE"], []),
     "PRODUCT_NAME": (["PRODUCT NAME"], []),
     "PAYMENT_FREQUENCY": (["FREQUENCY", "FREQ", "PAYMENT MODE"], []),
     "ENTRY_MONTH": (["ENTRY MONTH"], []),
@@ -66,11 +72,13 @@ def map_columns(headers: List[str]) -> Dict[str, str]:
     mapping: Dict[str, str] = {}
     used = set()
     for target, aliases in EXACT_ALIASES.items():
-        wanted = {norm_header(a) for a in aliases} | {norm_header(a).replace(" ", "") for a in aliases}
-        for header, key in normalized.items():
-            if header not in used and (key in wanted or key.replace(" ", "") in wanted):
-                mapping[target] = header
-                used.add(header)
+        for alias in aliases:  # priority order
+            wanted = norm_header(alias).replace(" ", "")
+            match = next((h for h, key in normalized.items()
+                          if h not in used and key.replace(" ", "") == wanted), None)
+            if match:
+                mapping[target] = match
+                used.add(match)
                 break
     for target, (needles, forbidden) in CONTAINS_RULES.items():
         if target in mapping:
@@ -137,13 +145,6 @@ def process_report_316(file_path: str, progress: Optional[Callable[[int, str], N
     mapping = map_columns(table.headers)
     logger.info("Sheet '%s', header row %d, mapping: %s", table.sheet, table.header_row, mapping)
 
-    report(15, "Loading agents...")
-    profile_codes = load_profile_codes(db)
-    if not profile_codes:
-        table.close()
-        raise ImportFailed("No agents in the database yet. Import the Master Listing first.")
-    transfers = TransferResolver(db)
-
     writer = BatchWriter("cases", "policy_number", batch_size=batch_size, client=db)
     stats = Counter()
     unknown_agents: Counter = Counter()
@@ -154,7 +155,23 @@ def process_report_316(file_path: str, progress: Optional[Callable[[int, str], N
         col = mapping.get(target)
         return row.get(col) if col else None
 
+    def date_of(row: dict, target: str, counter: str):
+        raw_value = get(row, target)
+        parsed = parse_date(raw_value)
+        if parsed is None and not is_blank(raw_value):
+            stats[counter] += 1
+            if len(bad_dates) < 10:
+                bad_dates.append(str(raw_value)[:40])
+        return parsed
+
+    bad_dates: List[str] = []
     try:
+        report(15, "Loading agents...")
+        profile_codes = load_profile_codes(db)
+        if not profile_codes:
+            raise ImportFailed("No agents in the database yet. Import the Master Listing first.")
+        transfers = TransferResolver(db)
+
         for raw in table.rows:
             if not raw or all(v is None or str(v).strip() == "" for v in raw):
                 continue
@@ -177,8 +194,8 @@ def process_report_316(file_path: str, progress: Optional[Callable[[int, str], N
                 stats["skipped_unknown_agent"] += 1
                 continue
 
-            submission = parse_date(get(row, "ENTRY_DATE"))
-            enforce = parse_date(get(row, "RISK_COMMENCEMENT_DATE"))
+            submission = date_of(row, "ENTRY_DATE", "unreadable_submission_dates")
+            enforce = date_of(row, "RISK_COMMENCEMENT_DATE", "unreadable_enforce_dates")
             submission_db = date_to_db(submission)
             status = norm_text(get(row, "PROPOSAL_STATUS")) or "pending"
             statuses[status] += 1
@@ -218,8 +235,11 @@ def process_report_316(file_path: str, progress: Optional[Callable[[int, str], N
 
     missing_log = _write_missing_codes_log(unknown_agents)
     result = {
-        "records": writer.saved,
+        "records": len(writer.saved_keys),
         "unique_proposals": len(seen_proposals),
+        "unreadable_submission_dates": stats["unreadable_submission_dates"],
+        "unreadable_enforce_dates": stats["unreadable_enforce_dates"],
+        "unreadable_date_sample": bad_dates,
         "rows_scanned": stats["rows_scanned"],
         "matched_rows": stats["matched_rows"],
         "duplicate_rows": stats["duplicate_rows"],

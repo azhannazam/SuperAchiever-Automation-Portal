@@ -32,6 +32,12 @@ EXACT_ALIASES: Dict[str, List[str]] = {
     "terminated_date": ["TERMINATED DATE", "TERMINATION DATE", "DATE TERMINATED"],
 }
 
+# A master listing must have these, otherwise it is probably the wrong file (e.g. a
+# Report 316 uploaded with the wrong button) and importing it would blank every profile.
+REQUIRED_COLUMNS = {"agent_code": "AGENT CODE", "full_name": "NAME", "rank": "RANK", "agent_status": "AGENT STATUS"}
+# Columns that only appear in case reports, never in a master listing.
+CASE_REPORT_HEADERS = {"PROPOSAL NO", "PROPOSALNO", "PROPOSAL NUMBER", "POLICY NO", "POLICY NUMBER", "AFYC"}
+
 STATUS_MAP = {"ACTIVE": "active", "TERMINATED": "terminated", "SUSPENDED": "suspended", "SUSPEND": "suspended",
               "INACTIVE": "terminated", "REMOVED": "terminated", "RESIGNED": "terminated"}
 
@@ -53,6 +59,24 @@ def map_master_columns(headers: List[str]) -> Dict[str, str]:
 def master_header_score(headers: List[str]) -> int:
     mapping = map_master_columns(headers)
     return len(mapping) if "agent_code" in mapping else 0
+
+
+def check_master_columns(headers: List[str], mapping: Dict[str, str]) -> None:
+    """Refuse files that are not a complete master listing."""
+    case_cols = [h for h in headers if h and norm_header(h) in CASE_REPORT_HEADERS]
+    if case_cols:
+        raise ImportFailed(f"This looks like a case report (it has a '{case_cols[0]}' column), not a master "
+                           "listing. Use the Report 316 upload for case reports.")
+    missing = [label for target, label in REQUIRED_COLUMNS.items() if target not in mapping]
+    if missing:
+        raise ImportFailed(f"The master listing is missing required column(s): {', '.join(missing)}. "
+                           "Nothing was changed.")
+
+
+def normalized_status(value: Any) -> str:
+    """Status as the app understands it (also maps values written by the old importer)."""
+    text = norm_name(value)
+    return STATUS_MAP.get(text, text.lower()) if text else "active"
 
 
 def rank_category(rank: Optional[str]) -> str:
@@ -77,7 +101,12 @@ def map_status(value: Any, unknown: Counter) -> str:
     return text.lower()
 
 
-def parse_profile_row(row: dict, mapping: Dict[str, str], unknown_status: Counter) -> Optional[dict]:
+def parse_profile_row(row: dict, mapping: Dict[str, str], unknown_status: Counter,
+                      stats: Optional[Counter] = None) -> Optional[dict]:
+    """Profile fields for one row. Only columns present in the file are included, so an
+    optional column that is missing (e.g. no Email column) never blanks existing data."""
+    stats = stats if stats is not None else Counter()
+
     def get(t):
         col = mapping.get(t)
         return row.get(col) if col else None
@@ -85,22 +114,28 @@ def parse_profile_row(row: dict, mapping: Dict[str, str], unknown_status: Counte
     code = norm_code(get("agent_code"))
     if not code:
         return None
-    email = norm_text(get("email"))
-    email = email.lower() if email and "@" in email else None
-    join = parse_date(get("join_date"))
-    term = parse_date(get("terminated_date"))
-    rank = norm_text(get("rank")) or ""
-    return {
+    fields: Dict[str, Any] = {
         "agent_code": code,
         "full_name": norm_text(get("full_name")) or "Unknown Agent",
-        "email": email,
-        "rank": rank,
-        "introducer_name": norm_text(get("introducer_name")) or "",
-        "leader_name": norm_text(get("leader_name")) or "",
+        "rank": norm_text(get("rank")) or "",
         "status": map_status(get("agent_status"), unknown_status),
-        "join_date": join.isoformat() if join else None,
-        "terminated_date": term.isoformat() if term else None,
     }
+    if "email" in mapping:
+        email = norm_text(get("email"))
+        if email and "@" not in email:
+            stats["invalid_emails"] += 1
+        fields["email"] = email.lower() if email and "@" in email else None
+    if "introducer_name" in mapping:
+        fields["introducer_name"] = norm_text(get("introducer_name")) or ""
+    if "leader_name" in mapping:
+        fields["leader_name"] = norm_text(get("leader_name")) or ""
+    if "join_date" in mapping:
+        join = parse_date(get("join_date"))
+        fields["join_date"] = join.isoformat() if join else None
+    if "terminated_date" in mapping:
+        term = parse_date(get("terminated_date"))
+        fields["terminated_date"] = term.isoformat() if term else None
+    return fields
 
 
 class Directory:
@@ -108,13 +143,20 @@ class Directory:
 
     def __init__(self, existing: List[dict], new: List[dict]):
         self.by_code: Dict[str, dict] = {}
-        for p in existing + new:
+        for p in existing:
             if p.get("agent_code"):
-                self.by_code[p["agent_code"].strip().upper()] = p
+                self.by_code[p["agent_code"].strip().upper()] = {**p, "status": normalized_status(p.get("status"))}
+        for p in new:  # the new listing's values win, fields it lacks keep the DB value
+            key = p["agent_code"].strip().upper()
+            self.by_code[key] = {**self.by_code.get(key, {}), **p}
         self.by_name: Dict[str, dict] = {}
         for p in self.by_code.values():
             n = norm_name(p.get("full_name"))
-            if n and n not in self.by_name:
+            if not n:
+                continue
+            current = self.by_name.get(n)
+            # Same name twice: prefer the active person.
+            if current is None or (current.get("status") != "active" and p.get("status") == "active"):
                 self.by_name[n] = p
 
     def find(self, ref: Optional[str]) -> Optional[dict]:
@@ -185,32 +227,42 @@ def import_agent_master(file_path: str, progress: Optional[Callable[[int, str], 
         raise ImportFailed(f"Could not open the file as Excel ({type(exc).__name__}: {exc}).") from exc
     mapping = map_master_columns(table.headers)
     unknown_status: Counter = Counter()
+    row_stats: Counter = Counter()
     new_profiles: Dict[str, dict] = {}
-    skipped = 0
+    skipped = data_rows = 0
     try:
+        check_master_columns(table.headers, mapping)
         for raw in table.rows:
             if not raw or all(v is None or str(v).strip() == "" for v in raw):
                 continue
-            parsed = parse_profile_row(row_dict(table.headers, raw), mapping, unknown_status)
+            data_rows += 1
+            parsed = parse_profile_row(row_dict(table.headers, raw), mapping, unknown_status, row_stats)
             if parsed is None:
                 skipped += 1
                 continue
+            if parsed["agent_code"] in new_profiles:
+                row_stats["duplicate_rows"] += 1
             new_profiles[parsed["agent_code"]] = parsed  # last row wins for duplicate codes
     finally:
         table.close()
     if not new_profiles:
         raise ImportFailed("No agent rows found (every row is missing an agent code).")
+    unknown_rows = sum(unknown_status.values())
+    if unknown_rows > len(new_profiles) / 2:
+        raise ImportFailed(
+            f"Most AGENT STATUS values are not recognised ({', '.join(list(unknown_status)[:5])}). Expected "
+            "ACTIVE / TERMINATED / SUSPENDED / RESIGNED. Nothing was changed.")
 
     report(40, "Comparing with current agents...")
     existing = fetch_all("profiles", "agent_code,full_name,rank,status,leader_name,introducer_name",
                          order="agent_code", client=db)
-    old_status = {(p.get("agent_code") or "").strip().upper(): (p.get("status") or "active") for p in existing}
+    old_status = {(p.get("agent_code") or "").strip().upper(): normalized_status(p.get("status")) for p in existing}
 
     report(55, "Saving agents...")
     saved, errors = 0, []
     for batch in chunked(list(new_profiles.values()), 500):
         s, e = upsert_rows("profiles", batch, "agent_code", client=db)
-        saved += s
+        saved += s  # keys are unique (deduplicated above), so this counts distinct agents
         errors.extend(e)
 
     # Status changes -> transfers
@@ -244,7 +296,9 @@ def import_agent_master(file_path: str, progress: Optional[Callable[[int, str], 
     statuses = Counter(p["status"] for p in new_profiles.values())
     result = {
         "records": saved,
-        "rows_in_file": len(new_profiles) + skipped,
+        "rows_in_file": data_rows,
+        "duplicate_rows": row_stats["duplicate_rows"],
+        "invalid_emails": row_stats["invalid_emails"],
         "new_agents": sum(1 for c in new_profiles if c.upper() not in old_status),
         "updated_agents": sum(1 for c in new_profiles if c.upper() in old_status),
         "skipped_rows": skipped,
@@ -252,7 +306,7 @@ def import_agent_master(file_path: str, progress: Optional[Callable[[int, str], 
         "errors_sample": errors[:20],
         "status_counts": dict(statuses),
         "unknown_status_values": dict(unknown_status),
-        "with_email": sum(1 for p in new_profiles.values() if p["email"]),
+        "with_email": sum(1 for p in new_profiles.values() if p.get("email")),
         "terminated_detected": len(terminated),
         "reactivated_detected": len(reactivated),
         "transfers_created": transfers_created,

@@ -34,7 +34,15 @@ def norm_code(value: Any) -> Optional[str]:
     text = str(value).strip()
     if re.fullmatch(r"\d+\.0+", text):
         text = text.split(".")[0]
-    return re.sub(r"\s+", "", text).upper() or None
+    text = re.sub(r"\s+", "", text).upper()
+    # Placeholders such as "-", "N/A" or "NIL" are not real codes (otherwise every
+    # such row would collapse into one case keyed "-").
+    if not re.search(r"[A-Z0-9]", text) or text in _PLACEHOLDER_CODES:
+        return None
+    return text
+
+
+_PLACEHOLDER_CODES = {"N/A", "NA", "NIL", "NONE", "NULL", "TBA", "TBC", "-", "0"}
 
 
 def norm_text(value: Any) -> Optional[str]:
@@ -62,17 +70,30 @@ def parse_number(value: Any) -> float:
     if isinstance(value, (int, float)):
         return float(value) if math.isfinite(float(value)) else 0.0
     text = str(value).strip()
-    negative = text.startswith("(") and text.endswith(")")
-    cleaned = re.sub(r"[^0-9.\-]", "", text)
-    try:
-        number = float(cleaned)
+    compact = re.sub(r"[\s,]", "", text)
+    try:  # plain and scientific notation ("1e5", "1E+05", "-12.5")
+        number = float(compact)
+        return number if math.isfinite(number) else 0.0
     except ValueError:
+        pass
+    match = re.search(r"\d[\d,]*(?:\.\d+)?|\.\d+", text)
+    if not match:
         return 0.0
-    return -abs(number) if negative else number
+    number = float(match.group(0).replace(",", ""))
+    before, after = text[:match.start()], text[match.end():]
+    # "(1,000)", "RM (200.00)", "1,234.50-", "-RM 50", "RM -50"
+    negative = ("(" in before and ")" in after) or after.strip().startswith("-") or "-" in before
+    return -number if negative else number
 
 
-_DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d", "%Y/%m/%d", "%d-%b-%Y", "%d %b %Y",
-                 "%d-%B-%Y", "%d %B %Y", "%d/%m/%y", "%d%m%Y", "%Y%m%d")
+_DATE_FORMATS = (
+    "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d",
+    "%d-%b-%Y", "%d %b %Y", "%d-%B-%Y", "%d %B %Y", "%d/%b/%Y",
+    "%d/%m/%y", "%d-%m-%y", "%d.%m.%y", "%d-%b-%y", "%d %b %y", "%d/%b/%y",
+    "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B %d %Y", "%d%m%Y", "%Y%m%d",
+)
+# Trailing time part: " 10:30", " 10:30:00", "T00:00:00", " 9:05 AM", "T00:00:00.000Z", "+08:00"
+_TIME_SUFFIX = re.compile(r"[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\s*([AP]M)?\s*(Z|[+-]\d{2}:?\d{2})?$", re.I)
 
 
 def parse_date(value: Any) -> Optional[date]:
@@ -91,14 +112,16 @@ def parse_date(value: Any) -> Optional[date]:
         text = str(value).strip()
         if re.fullmatch(r"\d+(\.\d+)?", text) and len(text.split(".")[0]) == 5:
             return parse_date(float(text))  # serial number stored as text
-        text = text.split(" ")[0] if re.match(r"^\d{4}-\d{2}-\d{2} \d", text) else text
+        text = _TIME_SUFFIX.sub("", text).strip()
         result = None
         for fmt in _DATE_FORMATS:
             try:
-                result = datetime.strptime(text, fmt).date()
-                break
+                candidate = datetime.strptime(text, fmt).date()
             except ValueError:
                 continue
+            if 2000 <= candidate.year <= 2100:  # e.g. "15/01/26" must not become year 26
+                result = candidate
+                break
         if result is None:
             return None
     return result if 2000 <= result.year <= 2100 else None
@@ -111,12 +134,19 @@ def date_to_db(value: Optional[date]) -> Optional[str]:
 
 _MONTHS = {m: i for i, m in enumerate(
     ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], start=1)}
+_MONTHS.update({"MAC": 3, "MEI": 5, "OGO": 8, "OKT": 10, "DIS": 12})  # Malay month names
 
 
 def parse_entry_month(value: Any, fallback: Optional[date] = None) -> Optional[str]:
     """'Jan' / 'January' / 'Jan 2026' / '2026-01' / a date -> first day of month 'YYYY-MM-01'."""
     if is_blank(value):
         return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value).is_integer():
+        n = int(value)
+        if 1 <= n <= 12:  # month number
+            return date(fallback.year if fallback else date.today().year, n, 1).isoformat()
+        if 190001 <= n <= 210012 and 1 <= n % 100 <= 12:  # YYYYMM stored as a number
+            return date(n // 100, n % 100, 1).isoformat()
     if isinstance(value, (datetime, date)) or (isinstance(value, (int, float)) and not isinstance(value, bool) and value > 400):
         d = parse_date(value)
         return d.replace(day=1).isoformat() if d else None
@@ -126,6 +156,8 @@ def parse_entry_month(value: Any, fallback: Optional[date] = None) -> Optional[s
         year = m.group(2)
         y = int(year) + (2000 if year and len(year) == 2 else 0) if year else (fallback.year if fallback else date.today().year)
         return date(y, _MONTHS[m.group(1)], 1).isoformat()
+    if re.fullmatch(r"\d{1,2}", text) and 1 <= int(text) <= 12:
+        return date(fallback.year if fallback else date.today().year, int(text), 1).isoformat()
     m = re.fullmatch(r"(\d{4})[-/](\d{1,2})", text) or re.fullmatch(r"(\d{4})(\d{2})", text)
     if m and 1 <= int(m.group(2)) <= 12:
         return date(int(m.group(1)), int(m.group(2)), 1).isoformat()
@@ -145,6 +177,10 @@ def parse_frequency(value: Any) -> Optional[str]:
         code = text.split(".")[0]
         return {"0": "Monthly", "1": "Quarterly", "2": "Yearly", "3": "Monthly", "4": "Quarterly",
                 "5": "Yearly", "12": "Monthly"}.get(code, code)
+    letter = {"M": "Monthly", "Q": "Quarterly", "H": "Half-Yearly", "HY": "Half-Yearly",
+              "A": "Yearly", "Y": "Yearly", "SP": "Single"}.get(text)
+    if letter:
+        return letter
     if "MONTH" in text:
         return "Monthly"
     if "QUARTER" in text:

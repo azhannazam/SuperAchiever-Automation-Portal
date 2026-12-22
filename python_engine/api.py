@@ -42,6 +42,7 @@ history = HistoryStore()
 # One import at a time: keeps memory within small free-tier servers and avoids two
 # imports writing the same rows concurrently.
 _import_lock = threading.Lock()
+_current_job: Optional[str] = None  # id of the import running in this process
 
 
 @asynccontextmanager
@@ -106,19 +107,28 @@ def new_job_id(kind: str) -> str:
 
 def run_job(job_id: str, path: Path, worker: Callable[..., Dict]) -> None:
     """Background job wrapper: progress + real success/failure into history, always clean up."""
+    global _current_job
     try:
-        def progress(pct: int, stage: str) -> None:
-            history.progress(job_id, pct, stage)
+        try:
+            def progress(pct: int, stage: str) -> None:
+                history.progress(job_id, pct, stage)
 
-        result = worker(str(path), progress=progress)
-        history.finish(job_id, result.get("records", 0), result)
-    except ImportFailed as exc:
-        history.fail(job_id, str(exc))
-    except Exception as exc:  # unexpected
-        logger.exception("Job %s crashed", job_id)
-        history.fail(job_id, f"Unexpected error: {exc}")
+            result = worker(str(path), progress=progress) or {}
+            history.finish(job_id, result.get("records", 0), result)
+        except ImportFailed as exc:
+            history.fail(job_id, str(exc))
+        except BaseException as exc:  # unexpected (also SystemExit etc.): never leave the job "processing"
+            logger.exception("Job %s crashed", job_id)
+            history.fail(job_id, f"Unexpected error: {exc}")
+            if not isinstance(exc, Exception):
+                raise
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:  # e.g. Windows file still locked; never keep the import lock because of it
+                logger.warning("Could not delete upload %s: %s", path.name, exc)
     finally:
-        path.unlink(missing_ok=True)
+        _current_job = None
         _import_lock.release()
 
 
@@ -127,9 +137,11 @@ def start_job(background: BackgroundTasks, job_type: str, path: Path, size_mb: f
     if not _import_lock.acquire(blocking=False):
         path.unlink(missing_ok=True)
         raise HTTPException(status_code=409, detail="Another upload is still processing. Please wait for it to finish.")
+    global _current_job
     try:
         job_id = new_job_id("316" if job_type == "report_316" else "MASTER")
         history.start(job_id, job_type, display, size_mb)
+        _current_job = job_id
     except Exception:
         _import_lock.release()
         path.unlink(missing_ok=True)
@@ -209,8 +221,12 @@ def get_processing_status(job_id: str):
     if not entry:
         return {"status": "not_found"}
     status = {"processing": "processing", "success": "completed", "error": "failed"}.get(entry["status"], entry["status"])
+    error = entry.get("error")
+    if status == "processing" and job_id != _current_job:
+        # Not running here any more but never marked finished (server restart, lost write).
+        status, error = "failed", error or "The import stopped unexpectedly. Check the data, then upload again."
     return {"status": status, "progress": entry.get("progress", 0), "stage": entry.get("stage"),
-            "records": entry.get("records", 0), "error": entry.get("error"), "details": entry.get("details") or {}}
+            "records": entry.get("records", 0), "error": error, "details": entry.get("details") or {}}
 
 
 @app.get("/api/history")

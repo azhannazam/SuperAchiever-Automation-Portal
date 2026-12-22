@@ -6,7 +6,9 @@ so very large reports (1M rows, ~100MB) fit in a small (512MB) server.
 """
 from __future__ import annotations
 
+import itertools
 import os
+import zipfile
 from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
 
 HEADER_SCAN_ROWS = 30
@@ -15,12 +17,18 @@ HEADER_SCAN_ROWS = 30
 def _iter_xlsx(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
     from openpyxl import load_workbook
 
-    wb = load_workbook(path, read_only=True, data_only=True)
+    # Open via a file handle: openpyxl refuses paths whose extension isn't .xlsx/.xlsm,
+    # even when the content is a real .xlsx (e.g. a file renamed to .xls).
+    handle = open(path, "rb")
     try:
-        for ws in wb.worksheets:
-            yield ws.title, ws.iter_rows(values_only=True)
+        wb = load_workbook(handle, read_only=True, data_only=True)
+        try:
+            for ws in wb.worksheets:
+                yield ws.title, ws.iter_rows(values_only=True)
+        finally:
+            wb.close()
     finally:
-        wb.close()
+        handle.close()
 
 
 def _iter_xlsb(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
@@ -59,8 +67,33 @@ def _iter_xls(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
         book.release_resources()
 
 
+def _sniff(path: str) -> Optional[str]:
+    """Real format from the file's first bytes, so a renamed file still opens with the right reader."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return None
+    if head.startswith(b"\xD0\xCF\x11\xE0"):
+        return ".xls"
+    if head.startswith(b"PK"):
+        try:
+            with zipfile.ZipFile(path) as z:
+                names = set(z.namelist())
+        except zipfile.BadZipFile:
+            return None
+        if "xl/workbook.bin" in names:
+            return ".xlsb"
+        if "xl/workbook.xml" in names:
+            return ".xlsx"
+    return None
+
+
 def iter_sheets(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
     ext = os.path.splitext(path)[1].lower()
+    if ext not in (".xlsx", ".xlsm", ".xlsb", ".xls"):
+        raise ValueError(f"Unsupported file type '{ext}'. Upload .xlsx, .xlsb or .xls")
+    ext = _sniff(path) or ext
     if ext == ".xlsb":
         return _iter_xlsb(path)
     if ext == ".xls":
@@ -88,29 +121,47 @@ class SheetRows:
             self._owner = None
 
 
-def open_table(path: str, score_header: Callable[[List[str]], int], min_score: int) -> SheetRows:
-    """Find the first sheet/row whose header scores >= min_score and return a row stream after it.
+_HEADER_WORDS = ("AGENT", "PROPOSAL", "POLICY", "STATUS", "CODE", "DATE", "RANK", "NAME", "AFYC", "PREMIUM")
 
-    Raises ValueError (with what was seen) if no sheet has a recognisable header.
+
+def _looks_like_header(cells: List[str]) -> bool:
+    """A row of column titles (not data): several cells, at least two of them with header words."""
+    filled = [c.upper() for c in cells if c]
+    return len(filled) >= 3 and sum(any(w in c for w in _HEADER_WORDS) for c in filled) >= 2
+
+
+def open_table(path: str, score_header: Callable[[List[str]], int], min_score: int) -> SheetRows:
+    """Find the first sheet whose top rows contain a header scoring >= min_score, and return
+    a row stream after the best-scoring row (so a "parameters" block above the real table,
+    such as "Agent Code: ALL", is not mistaken for the header).
+
+    Raises ValueError if no sheet has a recognisable header. The message only quotes the
+    most header-like row of each sheet, never data rows (they may hold personal data).
     """
     seen: List[str] = []
     sheets = iter_sheets(path)
     for sheet_name, rows in sheets:
-        for idx in range(HEADER_SCAN_ROWS):
-            try:
-                row = next(rows)
-            except StopIteration:
-                break
+        top = list(itertools.islice(rows, HEADER_SCAN_ROWS))
+        best_idx, best_score, best_headers = -1, 0, []
+        hint = None  # most header-looking row, for the error message
+        for idx, row in enumerate(top):
             headers = ["" if v is None else str(v).strip() for v in row]
             score = score_header(headers)
-            if score >= min_score:
-                return SheetRows(sheet_name, idx + 1, headers, rows, owner=sheets)
-            if idx < 3 and any(headers):
-                seen.append(f"{sheet_name}!row{idx + 1}: {', '.join(h for h in headers if h)[:200]}")
+            if score > best_score:
+                best_idx, best_score, best_headers = idx, score, headers
+            if hint is None and _looks_like_header(headers):
+                hint = (idx, headers)
+        if best_score >= min_score:
+            rest = itertools.chain(top[best_idx + 1:], rows)
+            return SheetRows(sheet_name, best_idx + 1, best_headers, rest, owner=sheets)
+        if hint:
+            seen.append(f"'{sheet_name}' row {hint[0] + 1} has: {', '.join(h for h in hint[1] if h)[:200]}")
+        elif top:
+            seen.append(f"'{sheet_name}': no recognisable column names")
     if hasattr(sheets, "close"):
         sheets.close()
-    detail = "; ".join(seen[:6]) or "no data found"
-    raise ValueError(f"Could not find the header row in any sheet. First rows seen: {detail}")
+    detail = "; ".join(seen[:6]) or "the file has no data"
+    raise ValueError(f"Could not find the header row in any sheet ({detail})")
 
 
 def row_dict(headers: List[str], row: Sequence[Any]) -> dict:
