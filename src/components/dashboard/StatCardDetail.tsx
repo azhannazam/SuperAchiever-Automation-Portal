@@ -2,6 +2,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { ReactNode } from "react";
 
+// Fixed decorative bubbles (random positions changed on every render before).
+const DECOR = [
+  { size: 120, left: 10, top: 20 },
+  { size: 80, left: 70, top: 60 },
+  { size: 140, left: 40, top: -30 },
+];
+
 interface StatCardProps {
   title: string;
   value: string | number;
@@ -130,17 +137,6 @@ export function StatCard({
             </p>
           )}
 
-          {/* Animated Progress Indicator for Production Cards */}
-          {title.includes("Production") && typeof value === 'string' && (
-            <div className="mt-3">
-              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="h-full w-0 rounded-full bg-gradient-to-r from-primary to-primary/60 transition-all duration-1000 group-hover:w-full"
-                  style={{ width: "0%" }}
-                />
-              </div>
-            </div>
-          )}
         </CardContent>
 
         {/* Click Hint Animation */}
@@ -208,17 +204,12 @@ export function StatCardDetail({
           <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-primary to-primary/80 p-6 text-center shadow-lg">
             {/* Animated Background Particles */}
             <div className="absolute inset-0 overflow-hidden">
-              {[...Array(3)].map((_, i) => (
+              {DECOR.map((d, i) => (
                 <div
                   key={i}
+                  aria-hidden="true"
                   className="absolute animate-float rounded-full bg-white/10"
-                  style={{
-                    width: `${Math.random() * 100 + 50}px`,
-                    height: `${Math.random() * 100 + 50}px`,
-                    left: `${Math.random() * 100}%`,
-                    top: `${Math.random() * 100}%`,
-                    animationDelay: `${i * 2}s`,
-                  }}
+                  style={{ width: d.size, height: d.size, left: `${d.left}%`, top: `${d.top}%`, animationDelay: `${i * 2}s` }}
                 />
               ))}
             </div>
@@ -262,13 +253,6 @@ export function StatCardDetail({
             </div>
           )}
 
-          {/* Animated Footer */}
-          <div className="pt-2 text-center">
-            <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-              <div className="h-1 w-1 rounded-full bg-primary animate-pulse" />
-              Last updated: {new Date().toLocaleDateString()}
-            </div>
-          </div>
         </div>
       </DialogContent>
     </Dialog>

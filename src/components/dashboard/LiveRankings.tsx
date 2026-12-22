@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Crown, Medal, Award, Users, DollarSign, FileText, Sparkles } from "lucide-react";
+import { Crown, Medal, Award, Users, DollarSign, FileText } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
 import type { Database } from "@/integrations/supabase/types";
@@ -190,18 +191,28 @@ function LiveRankingSection({
   // Show the user's own row below the top list when they're outside it.
   const visibleEntries = userEntry && userEntry.rank > TOP_N ? [...topEntries, userEntry] : topEntries;
 
-  // Handle jump to user
+  // Jump to the user's own row: switch to their rank tab first, and say so when
+  // they have no ranked row (instead of silently doing nothing).
+  const myProfile = currentUserCode ? profiles.find((p) => p.agent_code === currentUserCode) : undefined;
   const handleJumpToUser = () => {
-    if (currentUserCode) {
-      const element = document.getElementById(`ranking-${metric}-${currentUserCode}`);
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        element.classList.add('ring-2', 'ring-primary', 'ring-offset-2', 'bg-primary/10');
-        setTimeout(() => {
-          element.classList.remove('ring-2', 'ring-primary', 'ring-offset-2', 'bg-primary/10');
-        }, 3000);
-      }
+    if (!currentUserCode) return;
+    const myCategory = myProfile ? rankCategory(myProfile.rank) : null;
+    const hasRow = !!myProfile && isActiveAgent(myProfile) &&
+      afycByAgent(periodCases.map(toCaseLike)).has(currentUserCode.trim());
+    if (!myCategory || !hasRow) {
+      toast.info(filterText ? `You have no ranked cases in ${filterText}.` : "You have no ranked cases in this period.");
+      return;
     }
+    if (myCategory !== activeCategory) setActiveCategory(myCategory);
+    setTimeout(() => {
+      const element = document.getElementById(`ranking-${metric}-${currentUserCode}`);
+      if (!element) return;
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      element.classList.add('ring-2', 'ring-primary', 'ring-offset-2', 'bg-primary/10');
+      setTimeout(() => {
+        element.classList.remove('ring-2', 'ring-primary', 'ring-offset-2', 'bg-primary/10');
+      }, 3000);
+    }, myCategory !== activeCategory ? 150 : 0);
   };
 
   return (
@@ -211,7 +222,6 @@ function LiveRankingSection({
           <CardTitle className="flex items-center gap-2 text-lg font-semibold">
             {icon}
             {title}
-            <Sparkles className="h-4 w-4 text-primary animate-pulse" />
           </CardTitle>
           {filterText && (
             <p className="text-xs text-muted-foreground mt-1">

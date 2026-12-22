@@ -314,7 +314,7 @@ function buildProductionTrend(cases: CaseRow[], timeFilter: TimeFilter): Product
 }
 
 export default function Leaderboards() {
-  const { user, isLoading, isAdmin } = useAuth();
+  const { user, isLoading, isAdmin, profile } = useAuth();
   const [activeCategory, setActiveCategory] = useState("GAD");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [cases, setCases] = useState<CaseRow[]>([]);
@@ -324,7 +324,8 @@ export default function Leaderboards() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [agmDialogOpen, setAgmDialogOpen] = useState(false);
   const [timeFilter, setTimeFilter] = useState<TimeFilter>("month");
-  const [currentUserCode, setCurrentUserCode] = useState<string>("");
+  // The agent code linked to this login (profiles.id = auth user id), if any.
+  const currentUserCode = profile?.agent_code?.trim() ?? "";
   const [exporting, setExporting] = useState(false);
 
   // Load profiles + cases ONCE (all pages) after auth settles; ignore stale responses.
@@ -335,8 +336,7 @@ export default function Leaderboards() {
     const fetchRealLeaderboard = async () => {
       try {
         setLoadingData(true);
-        const [{ data: me }, profilesData, casesData] = await Promise.all([
-          supabase.from('profiles').select('agent_code').eq('email', user.email).maybeSingle(),
+        const [profilesData, casesData] = await Promise.all([
           fetchAll(() => supabase.from('profiles').select('*').order('id')),
           fetchAll(() =>
             supabase
@@ -346,11 +346,11 @@ export default function Leaderboards() {
           ),
         ]);
         if (cancelled) return;
-        setCurrentUserCode(me?.agent_code ?? "");
         setProfiles(profilesData);
         setCases(casesData);
       } catch (err) {
         console.error("Error fetching leaderboard:", err);
+        if (!cancelled) toast.error(`Could not load leaderboard: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
         if (!cancelled) setLoadingData(false);
       }
@@ -379,7 +379,11 @@ export default function Leaderboards() {
 
   const scrollToUser = () => {
     const userElement = document.getElementById(`user-${currentUserCode}`);
-    if (userElement) {
+    if (!userElement) {
+      toast.info("You are not listed in this tab and period. Try another rank tab or time period.");
+      return;
+    }
+    {
       userElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
       userElement.classList.add('ring-2', 'ring-primary', 'ring-offset-2');
       setTimeout(() => {
@@ -550,9 +554,9 @@ export default function Leaderboards() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
               <Trophy className="h-7 w-7 text-yellow-500" />
-              Live Leaderboards
+              Leaderboards
             </h1>
-            <p className="text-muted-foreground">Real-time rankings with hierarchical production attribution</p>
+            <p className="text-muted-foreground">Rankings from the latest uploaded cases, with production credited up the hierarchy</p>
           </div>
           <div className="flex items-center gap-2">
             {currentUserCode && (

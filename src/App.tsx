@@ -18,6 +18,7 @@ import NotFound from "./pages/NotFound";
 import ContestMemo from "./pages/ContestMemo";
 import TodayCases from "./pages/TodayCases";
 import ProductInformation from "./pages/Product";
+import ResetPassword from "./pages/ResetPassword";
 
 const queryClient = new QueryClient();
 
@@ -31,6 +32,7 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/auth" element={<Auth />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="/dashboard/cases" element={<ProtectedRoute><Cases /></ProtectedRoute>} />
             <Route path="/dashboard/contests" element={<ProtectedRoute><Contests /></ProtectedRoute>} />

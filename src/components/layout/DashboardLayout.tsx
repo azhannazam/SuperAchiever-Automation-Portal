@@ -21,7 +21,12 @@ import {
   Calendar,
   Archive,
   Info,
+  Loader2,
+  type LucideIcon,
 } from "lucide-react";
+import { toast } from "sonner";
+import { exportAllAgents, exportAllCases } from "@/lib/exports";
+import { LinkAccountBanner } from "@/components/auth/LinkAccountBanner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,8 +56,19 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [casesOpen, setCasesOpen] = useState(
     location.pathname.includes("/cases") || location.pathname.includes("/today-cases")
   );
+  const [exporting, setExporting] = useState<null | "cases" | "agents">(null);
 
-  
+  const runExport = async (what: "cases" | "agents") => {
+    setExporting(what);
+    try {
+      const n = what === "cases" ? await exportAllCases() : await exportAllAgents();
+      toast.success(`Exported ${n.toLocaleString()} ${what === "cases" ? "cases" : "agents"} to CSV`);
+    } catch (error) {
+      toast.error(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   const handleSignOut = async () => {
     await signOut();
@@ -90,6 +106,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
             <button
               className="ml-auto lg:hidden text-sidebar-foreground"
               onClick={() => setSidebarOpen(false)}
+              aria-label="Close menu"
             >
               <X className="h-5 w-5" />
             </button>
@@ -237,7 +254,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       <div className="lg:pl-64">
         <header className="sticky top-0 z-30 h-16 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <div className="flex h-full items-center gap-4 px-4 lg:px-6">
-            <button className="lg:hidden text-foreground" onClick={() => setSidebarOpen(true)}>
+            <button className="lg:hidden text-foreground" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
               <Menu className="h-6 w-6" />
             </button>
             <div className="flex-1" />
@@ -246,20 +263,43 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 <Button variant="outline" size="sm" asChild>
                   <Link to="/dashboard/reports"><Upload className="h-4 w-4 mr-2" />Upload Report</Link>
                 </Button>
-                <Button variant="outline" size="sm"><Download className="h-4 w-4 mr-2" />Export</Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" disabled={exporting !== null}>
+                      {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+                      Export
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => runExport("cases")}>All cases (CSV)</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => runExport("agents")}>All agents (CSV)</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )}
             <UserMenu user={user} isAdmin={isAdmin} role={role} handleSignOut={handleSignOut} />
           </div>
         </header>
-        <main className="p-4 lg:p-6">{children}</main>
+        <main className="p-4 lg:p-6">
+          {/* Agents whose login isn't linked to an agent code would otherwise just see empty pages. */}
+          <LinkAccountBanner />
+          {children}
+        </main>
       </div>
     </div>
   );
 }
 
 // Helper component for Navigation Items
-function NavItem({ href, icon: Icon, label, currentPath, setSidebarOpen }: any) {
+interface NavItemProps {
+  href: string;
+  icon: LucideIcon;
+  label: string;
+  currentPath: string;
+  setSidebarOpen: (open: boolean) => void;
+}
+
+function NavItem({ href, icon: Icon, label, currentPath, setSidebarOpen }: NavItemProps) {
   const isActive = currentPath === href;
   return (
     <Link
@@ -279,7 +319,14 @@ function NavItem({ href, icon: Icon, label, currentPath, setSidebarOpen }: any) 
 }
 
 // Helper component for User Dropdown
-function UserMenu({ user, isAdmin, role, handleSignOut }: any) {
+interface UserMenuProps {
+  user: { email?: string | null } | null;
+  isAdmin: boolean;
+  role: string | null;
+  handleSignOut: () => void;
+}
+
+function UserMenu({ user, isAdmin, role, handleSignOut }: UserMenuProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

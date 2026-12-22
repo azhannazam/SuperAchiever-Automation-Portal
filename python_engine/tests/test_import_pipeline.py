@@ -230,7 +230,7 @@ def test_master_import_profiles_and_termination_transfer_by_leader_name(tmp_path
         {"agent_code": "AG1", "full_name": "Agent One", "rank": "AGENT", "status": "active", "leader_name": "Agm One"},
         {"agent_code": "AG2", "full_name": "Agent Two", "rank": "AGENT", "status": "terminated", "leader_name": "Ad One"},
     ]
-    db = FakeSupabase({"profiles": existing, "current_transfers": [{"agent_code": "AG2", "transferred_to": "AD1"}]})
+    db = FakeSupabase({"profiles": existing, "agent_transfers": [{"agent_code": "AG2", "transferred_to": "AD1"}]})
     rows = [MASTER_HEAD,
             master_row(1, "Big Boss", "GAD1", "", "GROUP AGENCY DIRECTOR ", "ACTIVE", email="BOSS@X.COM"),
             master_row(2, "Ad One", "AD1", "big  boss", "AGENCY DIRECTOR ", "ACTIVE"),
@@ -248,11 +248,12 @@ def test_master_import_profiles_and_termination_transfer_by_leader_name(tmp_path
     assert profs["AG1"]["join_date"] == "2024-01-01"
     # AG1's leader is an AGM, so credit walks up (by NAME) to the AD, not straight to the GAD
     assert result["terminated_detected"] == 1 and result["transfers_created"] == 1
-    t = db.tables["agent_transfers"][0]
+    by_agent = {t["agent_code"]: t for t in db.tables["agent_transfers"]}
+    t = by_agent["AG1"]
     assert (t["agent_code"], t["transferred_to"], t["transfer_type"]) == ("AG1", "AD1", "agent_to_ad")
-    # reactivated agent's active transfer is removed
+    # reactivated agent: a transfer back to themself ends the earlier one
     assert result["reactivated_detected"] == 1
-    assert all(ct["agent_code"] != "AG2" for ct in db.tables["current_transfers"])
+    assert (by_agent["AG2"]["transferred_to"], by_agent["AG2"]["transfer_type"]) == ("AG2", "reactivated")
 
 
 def test_master_find_upline_fallbacks():

@@ -264,9 +264,29 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_link_agent: {
+        Args: { p_agent_code: string; p_user_email: string }
+        Returns: { agent_code: string; full_name: string }[]
+      }
+      admin_unlink_agent: {
+        Args: { p_agent_code: string }
+        Returns: undefined
+      }
+      check_agent_signup: {
+        Args: { p_agent_code: string; p_email: string }
+        Returns: boolean
+      }
       get_credited_agent: {
         Args: { p_agent_code: string; p_submission_date: string }
         Returns: string
+      }
+      is_admin: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      link_my_agent_profile: {
+        Args: { p_agent_code: string }
+        Returns: { agent_code: string; full_name: string }[]
       }
     }
     Enums: {

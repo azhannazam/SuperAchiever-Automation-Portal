@@ -383,7 +383,7 @@ export default function TodayCases() {
                   </Badge>
                 </h1>
                 <p className="text-muted-foreground text-sm">
-                  Cases submitted today - Resets daily at midnight
+                  Cases submitted today (Malaysia time) - resets at midnight
                 </p>
               </div>
             </div>

@@ -56,10 +56,12 @@ def test_master_counts_duplicates_and_invalid_emails(tmp_path):
 
 def test_old_removed_status_counts_as_terminated_on_reactivation(tmp_path):
     db = FakeSupabase({"profiles": [{"agent_code": "A1", "full_name": "X", "rank": "AGENT", "status": "removed"}],
-                       "current_transfers": [{"agent_code": "A1", "transferred_to": "AD1"}]})
+                       "agent_transfers": [{"agent_code": "A1", "transferred_to": "AD1"}]})
     rows = [MASTER_HEAD, master_row(1, "X", "A1", "", "AGENT", "ACTIVE")]
     r = import_master.import_agent_master(write_xlsx(tmp_path / "m.xlsx", rows), client=db)
-    assert r["reactivated_detected"] == 1 and db.tables["current_transfers"] == []
+    last = db.tables["agent_transfers"][-1]
+    assert r["reactivated_detected"] == 1 and last["transferred_to"] == "A1" and last["transfer_type"] == "reactivated"
+    assert "current_transfers" not in db.tables or db.tables["current_transfers"] == []  # view: never written
 
 
 # 2. Dates with a time part and other common formats.

@@ -192,8 +192,11 @@ def find_upline(person: dict, directory: Directory, max_depth: int = 6) -> Tuple
     return (gad["agent_code"], transfer_type) if gad and gad["agent_code"] != person["agent_code"] else (None, None)
 
 
-def create_transfer(db, agent_code: str, transferred_to: str, effective_date: str, transfer_type: str) -> None:
-    reason = f"Agent terminated. Credit transferred to {transferred_to}"
+def create_transfer(db, agent_code: str, transferred_to: str, effective_date: str, transfer_type: str,
+                    reason: Optional[str] = None) -> None:
+    """Record a credit transfer. `current_transfers` is a database VIEW (latest transfer per
+    agent), so only agent_transfers is written; a trigger re-credits existing cases."""
+    reason = reason or f"Agent terminated. Credit transferred to {transferred_to}"
     db.table("agent_transfers").insert({
         "agent_code": agent_code,
         "transferred_to": transferred_to,
@@ -203,13 +206,6 @@ def create_transfer(db, agent_code: str, transferred_to: str, effective_date: st
         "transfer_type": transfer_type,
         "notes": f"Auto-generated from master listing import. Effective from {effective_date}",
     }).execute()
-    db.table("current_transfers").upsert({
-        "agent_code": agent_code,
-        "transferred_to": transferred_to,
-        "effective_date": effective_date,
-        "reason": reason,
-        "transfer_type": transfer_type,
-    }, on_conflict="agent_code").execute()
 
 
 def import_agent_master(file_path: str, progress: Optional[Callable[[int, str], None]] = None,
@@ -288,8 +284,12 @@ def import_agent_master(file_path: str, progress: Optional[Callable[[int, str], 
                 transfer_errors.append(f"{code}: {exc}")
         elif before == "terminated" and p["status"] == "active":
             reactivated.append(code)
+            # A transfer to themself from today ends the earlier transfer: get_credited_agent
+            # uses the latest transfer on or before each case's date, so older cases stay
+            # with the upline and new ones are the agent's again.
             try:
-                db.table("current_transfers").delete().eq("agent_code", code).execute()
+                create_transfer(db, code, code, date.today().isoformat(), "reactivated",
+                                reason="Agent reactivated. Credit returns to the agent")
             except Exception as exc:
                 transfer_errors.append(f"{code} (reactivated): {exc}")
 

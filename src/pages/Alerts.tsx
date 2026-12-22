@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
@@ -35,6 +35,7 @@ import {
   X,
   Hourglass,
   Flame,
+  Trash2,
 } from "lucide-react";
 import { format, differenceInDays } from "date-fns";
 import { toast } from "sonner";
@@ -54,6 +55,14 @@ type ListItem = Partial<CaseRow> & Partial<AlertRow> & { id: string };
 const daysSince = (value: string | null | undefined): number | null => {
   const d = parseDbDate(value);
   return d ? differenceInDays(new Date(), d) : null;
+};
+
+const STAT_TONES: Record<string, { card: string; iconBg: string; icon: string; value: string; label: string }> = {
+  blue: { card: "bg-gradient-to-br from-blue-50 to-white", iconBg: "bg-blue-100", icon: "text-blue-600", value: "text-blue-900", label: "text-blue-500" },
+  orange: { card: "bg-gradient-to-br from-orange-50 to-white", iconBg: "bg-orange-100", icon: "text-orange-600", value: "text-orange-900", label: "text-orange-500" },
+  amber: { card: "bg-gradient-to-br from-amber-50 to-white", iconBg: "bg-amber-100", icon: "text-amber-600", value: "text-amber-900", label: "text-amber-500" },
+  red: { card: "bg-gradient-to-br from-red-50 to-white", iconBg: "bg-red-100", icon: "text-red-600", value: "text-red-900", label: "text-red-500" },
+  emerald: { card: "bg-gradient-to-br from-emerald-50 to-white", iconBg: "bg-emerald-100", icon: "text-emerald-600", value: "text-emerald-900", label: "text-emerald-500" },
 };
 
 // Info icon component
@@ -80,11 +89,7 @@ export default function Alerts() {
   // Calculate word count
   const currentWordCount = customMessage.trim() === "" ? 0 : customMessage.trim().split(/\s+/).length;
 
-  useEffect(() => {
-    if (user) fetchAlerts();
-  }, [user, role]);
-
-  const fetchAlerts = async (showToast = false) => {
+  const fetchAlerts = useCallback(async (showToast = false) => {
     try {
       setLoadingData(true);
       if (isAdmin) {
@@ -117,11 +122,16 @@ export default function Alerts() {
       }
     } catch (error) {
       console.error("Fetch error:", error);
-      toast.error("Failed to load alerts");
+      toast.error(`Failed to load alerts: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setLoadingData(false);
     }
-  };
+  }, [isAdmin, user?.id]);
+
+  // Wait until the role is known, otherwise an admin would first load the agent view.
+  useEffect(() => {
+    if (user && !isLoading) fetchAlerts();
+  }, [user, isLoading, fetchAlerts]);
 
   const refreshAlerts = async () => {
     setRefreshing(true);
@@ -131,8 +141,9 @@ export default function Alerts() {
 
   const markAsRead = async (alertId: string) => {
     try {
-      const { error } = await supabase.from("alerts").update({ is_read: true }).eq("id", alertId);
+      const { data, error } = await supabase.from("alerts").update({ is_read: true }).eq("id", alertId).select("id");
       if (error) throw error;
+      if (!data || data.length === 0) throw new Error("Alert not found");
       setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a));
       toast.success("Marked as read");
     } catch (error) {
@@ -150,14 +161,29 @@ export default function Alerts() {
     
     try {
       const ids = unreadAlerts.map((a) => a.id);
-      const { error } = await supabase.from("alerts").update({ is_read: true }).in("id", ids);
+      const { data, error } = await supabase.from("alerts").update({ is_read: true }).in("id", ids).select("id");
       if (error) throw error;
+      if (!data || data.length === 0) throw new Error("No alerts were updated");
       const idSet = new Set(ids);
       setAlerts(prev => prev.map(a => (idSet.has(a.id) ? { ...a, is_read: true } : a)));
       toast.success(`Marked ${unreadAlerts.length} alerts as read`);
     } catch (error) {
       console.error("Mark all read error:", error);
       toast.error("Failed to mark all as read");
+    }
+  };
+
+  const deleteAlert = async (alertId: string) => {
+    try {
+      const { data, error } = await supabase.from("alerts").delete().eq("id", alertId).select("id");
+      if (error) throw error;
+      // RLS can silently match 0 rows: only report success when a row was really removed.
+      if (!data || data.length === 0) throw new Error("You can only delete your own alerts.");
+      setAlerts(prev => prev.filter(a => a.id !== alertId));
+      toast.success("Alert deleted");
+    } catch (error) {
+      console.error("Delete alert error:", error);
+      toast.error(`Delete failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -185,7 +211,10 @@ export default function Alerts() {
         .eq("agent_code", agentCode)
         .maybeSingle();
       if (profileError) throw profileError;
-      if (!profile) return toast.error(`Agent ${agentCode} has no linked login, so they cannot receive alerts yet`);
+      if (!profile?.id) {
+        toast.error(`Agent ${agentCode} is not in the agent list, so no alert was sent.`);
+        return;
+      }
 
       const days = daysSince(selectedCase.submission_date_timestamp);
       const age = days === null ? "" : ` after ${days} days`;
@@ -196,13 +225,21 @@ export default function Alerts() {
         message: customMessage || `Proposal for ${selectedCase.client_name ?? "your client"} is still ${selectedCase.status || "pending"}${age}.`,
         is_read: false
       });
-      if (insertError) throw insertError;
+      if (insertError) {
+        // alerts.user_id must be a real login: an agent who hasn't signed up and linked
+        // their agent code yet can't receive alerts.
+        if (insertError.code === "23503" || /foreign key/i.test(insertError.message)) {
+          toast.error(`Agent ${agentCode} hasn't linked their login yet — they can't receive alerts.`);
+          return;
+        }
+        throw insertError;
+      }
 
-      toast.success(`Reminder sent to Agent ${agentCode}`);
+      toast.success(`Reminder sent to Agent ${agentCode}. They will see it after signing in with their linked login.`);
       setIsNotifyOpen(false);
     } catch (err) {
       console.error("Notify agent error:", err);
-      toast.error("Failed to notify agent");
+      toast.error(`Failed to notify agent: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -216,6 +253,12 @@ export default function Alerts() {
     const daysPending = daysSince(item.submission_date_timestamp);
     return daysPending !== null && daysPending > 7;
   }).length;
+  const midCases = alerts.filter(item => {
+    const daysPending = daysSince(item.submission_date_timestamp);
+    return daysPending !== null && daysPending >= 3 && daysPending <= 7;
+  }).length;
+
+  const unreadCount = alerts.filter(a => !a.is_read).length;
 
   if (isLoading) return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
@@ -231,7 +274,6 @@ export default function Alerts() {
   
   if (!user) return <Navigate to="/auth" replace />;
 
-  const unreadCount = alerts.filter(a => !a.is_read).length;
   const filteredAlerts = activeTab === "unread" ? alerts.filter(a => !a.is_read) : alerts;
 
   return (
@@ -247,7 +289,6 @@ export default function Alerts() {
               <div>
                 <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
                   {isAdmin ? "Stale Case Monitor" : "My Alerts"}
-                  <Sparkles className="h-4 w-4 text-primary animate-pulse" />
                 </h1>
                 <p className="text-muted-foreground text-sm">
                   {isAdmin ? "Tracking cases requiring agent follow-up" : "Personal policy updates and notifications"}
@@ -258,60 +299,43 @@ export default function Alerts() {
           <div className="flex items-center gap-2 animate-slide-in-left">
             <Badge className="px-4 py-2 text-xs font-black bg-gradient-to-r from-slate-800 to-slate-900 text-white uppercase tracking-wider shadow-lg">
               <ShieldCheck className="h-3 w-3 mr-1" />
-              Status: {isAdmin ? "System Admin" : "Existing Agent"}
+              {isAdmin ? "Admin" : "Agent"}
             </Badge>
           </div>
         </div>
 
-        {/* --- STATS CARDS with Animation --- */}
-        <div className="grid gap-4 md:grid-cols-4">
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-blue-50 to-white">
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-blue-100 p-3 group-hover:scale-110 transition-transform duration-300">
-                <Bell className="h-6 w-6 text-blue-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-black text-blue-900">{totalPending}</p>
-                <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest">Total Pending Cases</p>
-              </div>
-            </CardContent>
-          </Card>
-          
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-orange-50 to-white" style={{ animationDelay: "0.1s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-orange-100 p-3 group-hover:scale-110 transition-transform duration-300">
-                <Hourglass className="h-6 w-6 text-orange-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-black text-orange-900">{pendingLessThan3Days}</p>
-                <p className="text-[10px] font-bold text-orange-500 uppercase tracking-widest">Under Review (&lt; 3 days)</p>
-              </div>
-            </CardContent>
-          </Card>
-          
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-red-50 to-white" style={{ animationDelay: "0.2s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-red-100 p-3 group-hover:scale-110 transition-transform duration-300">
-                <Flame className="h-6 w-6 text-red-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-black text-red-900">{urgentCases}</p>
-                <p className="text-[10px] font-bold text-red-500 uppercase tracking-widest">Urgent (&gt; 7 days)</p>
-              </div>
-            </CardContent>
-          </Card>
-          
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.3s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-emerald-100 p-3 group-hover:scale-110 transition-transform duration-300">
-                <TrendingUp className="h-6 w-6 text-emerald-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-black text-emerald-900">Active</p>
-                <p className="text-[10px] font-bold text-emerald-500 uppercase tracking-widest">Database Sync</p>
-              </div>
-            </CardContent>
-          </Card>
+        {/* --- STATS CARDS (real counts; admins: pending cases, agents: their alerts) --- */}
+        <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
+          {(isAdmin
+            ? [
+                { label: "Total Pending Cases", value: totalPending, icon: Bell, tone: "blue" },
+                { label: "Under 3 Days", value: pendingLessThan3Days, icon: Hourglass, tone: "orange" },
+                { label: "3 to 7 Days", value: midCases, icon: Clock, tone: "amber" },
+                { label: "Urgent (> 7 days)", value: urgentCases, icon: Flame, tone: "red" },
+              ]
+            : [
+                { label: "All Alerts", value: alerts.length, icon: Bell, tone: "blue" },
+                { label: "Unread", value: unreadCount, icon: MailOpen, tone: "orange" },
+                { label: "Read", value: alerts.length - unreadCount, icon: MailCheck, tone: "emerald" },
+                { label: "Follow-ups", value: alerts.filter((a) => (a.title ?? "").includes("Admin Follow-up")).length, icon: Send, tone: "red" },
+              ]
+          ).map((stat, i) => (
+            <Card
+              key={stat.label}
+              className={cn("border-none shadow-lg animate-fade-in-up", STAT_TONES[stat.tone].card)}
+              style={{ animationDelay: `${i * 0.1}s` }}
+            >
+              <CardContent className="flex items-center gap-4 p-5">
+                <div className={cn("rounded-xl p-3", STAT_TONES[stat.tone].iconBg)}>
+                  <stat.icon className={cn("h-6 w-6", STAT_TONES[stat.tone].icon)} />
+                </div>
+                <div>
+                  <p className={cn("text-2xl font-black", STAT_TONES[stat.tone].value)}>{stat.value}</p>
+                  <p className={cn("text-[10px] font-bold uppercase tracking-widest", STAT_TONES[stat.tone].label)}>{stat.label}</p>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
         </div>
 
         {/* --- MAIN CONTENT --- */}
@@ -479,17 +503,28 @@ export default function Alerts() {
                             Notify Agent
                           </Button>
                         ) : (
-                          !item.is_read && (
-                            <Button 
-                              size="sm" 
-                              onClick={() => markAsRead(item.id)} 
-                              variant="outline"
-                              className="font-bold gap-2 border-primary/20 text-primary hover:bg-primary/5 transition-all duration-300"
+                          <div className="flex items-center gap-2">
+                            {!item.is_read && (
+                              <Button 
+                                size="sm" 
+                                onClick={() => markAsRead(item.id)} 
+                                variant="outline"
+                                className="font-bold gap-2 border-primary/20 text-primary hover:bg-primary/5 transition-all duration-300"
+                              >
+                                <CheckCircle2 className="h-4 w-4" /> 
+                                Mark Read
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => deleteAlert(item.id)}
+                              aria-label="Delete alert"
+                              className="text-rose-500 hover:bg-rose-50"
                             >
-                              <CheckCircle2 className="mr-2 h-4 w-4" /> 
-                              Mark Read
+                              <Trash2 className="h-4 w-4" />
                             </Button>
-                          )
+                          </div>
                         )}
                       </div>
                     </div>

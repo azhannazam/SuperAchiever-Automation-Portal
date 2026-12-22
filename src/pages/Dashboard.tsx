@@ -39,6 +39,8 @@ import { belongsTo, inPeriod, premiumOf, totalAFYC } from "@/lib/caseRules";
 import { mytMonthRange, mytToday, mytYearRange, parseDbDate } from "@/lib/myTime";
 import { isActiveAgent } from "@/lib/ranks";
 import { fetchAll } from "@/lib/fetchAll";
+import { CONTESTS, ContestData, type ContestResult, type QualityData, type Unit } from "@/lib/contests";
+import { loadQualityData } from "@/lib/contestUploads";
 
 import {
   Select,
@@ -60,17 +62,6 @@ interface Alert {
   remark: string | null;
   submission_date_timestamp: string;
   created_at: string;
-}
-
-interface Contest {
-  id: string;
-  name: string;
-  end_date: string;
-  description?: string;
-  rank?: number;
-  progress?: number;
-  target?: number;
-  achieved?: number;
 }
 
 interface StatDetail {
@@ -139,7 +130,7 @@ export default function Dashboard() {
   // Every case (rankings need everyone); "my cases" are derived below.
   const [allCases, setAllCases] = useState<CaseData[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [contests, setContests] = useState<Contest[]>([]);
+  const [contestQuality, setContestQuality] = useState<Map<string, QualityData>>(new Map());
   const [loadingData, setLoadingData] = useState(true);
   const [lastUploadDate, setLastUploadDate] = useState<string | null>(null);
   const [selectedStat, setSelectedStat] = useState<StatDetail | null>(null);
@@ -172,6 +163,10 @@ export default function Dashboard() {
           fetchAll(() => supabase.from("profiles").select("*").order("id")),
         ]);
         if (cancelled) return;
+        // Persistency / CPD uploads for contest progress (optional: missing -> shown as "needs data").
+        loadQualityData()
+          .then((q) => { if (!cancelled) setContestQuality(q.data); })
+          .catch(() => undefined);
         setCurrentUserCode(me?.agent_code ?? "");
         setAllCases(casesData);
         setProfiles(profilesData);
@@ -210,49 +205,7 @@ export default function Dashboard() {
       }
     };
 
-    // TODO(Phase 4): replace these placeholder cards with real contest progress.
-    // (The old code queried a "contests" table that does not exist, so this
-    //  fallback was always what users saw. It ran before cases loaded, so
-    //  "achieved" was always 0.)
-    const setPlaceholderContests = () => {
-      const totalAfyc = 0;
-      const totalCases_ = 0;
-      setContests([
-        { 
-          id: "1", 
-          name: "NAIS Contest", 
-          end_date: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString(), 
-          description: "Top AFYC performers",
-          target: 100000,
-          achieved: totalAfyc,
-          progress: Math.min(100, Math.round((totalAfyc / 100000) * 100)),
-          rank: 1
-        },
-        { 
-          id: "2", 
-          name: "Etiqua Contest", 
-          end_date: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
-          description: "Most cases submitted",
-          target: 50,
-          achieved: totalCases_,
-          progress: Math.min(100, Math.round((totalCases_ / 50) * 100)),
-          rank: 2
-        },
-        { 
-          id: "3", 
-          name: "New Agent Bonus", 
-          end_date: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString(),
-          description: "Bonus for new agents",
-          target: 30000,
-          achieved: totalAfyc,
-          progress: Math.min(100, Math.round((totalAfyc / 30000) * 100)),
-          rank: 3
-        },
-      ]);
-    };
-
     fetchLastUploadDateFromAPI();
-    setPlaceholderContests();
   }, [user]);
 
   // Admin sees every case; an agent sees the cases credited to them.
@@ -260,6 +213,21 @@ export default function Dashboard() {
     () => (isAdmin ? allCases : allCases.filter((c) => belongsTo(c, currentUserCode))),
     [allCases, isAdmin, currentUserCode],
   );
+
+  // Real contest progress for the logged-in agent (rules in src/lib/contests.ts):
+  // running campaigns first, then the most recently ended ones.
+  const myContests = useMemo(() => {
+    if (!currentUserCode) return [];
+    const data = new ContestData(allCases, profiles, contestQuality);
+    const me = data.profile(currentUserCode);
+    if (!me) return [];
+    const now = new Date();
+    return CONTESTS
+      .map((def) => ({ def, result: def.evaluate(data, me), ended: now >= def.period.end }))
+      .filter((c) => c.result.eligible)
+      .sort((a, b) => Number(a.ended) - Number(b.ended) || b.def.period.end.getTime() - a.def.period.end.getTime())
+      .slice(0, 3);
+  }, [allCases, profiles, contestQuality, currentUserCode]);
 
   const alerts = useMemo<Alert[]>(
     () =>
@@ -760,57 +728,35 @@ export default function Dashboard() {
                 <CardTitle className="text-lg font-semibold">Active Contests</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="space-y-2">
-                  {contests.map((contest) => {
-                    const daysLeft = Math.ceil(
-                      (new Date(contest.end_date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)
-                    );
-                    return (
-                      <div
-                        key={contest.id}
-                        className="cursor-pointer rounded-lg border p-2.5 transition-all duration-300 hover:bg-muted/50 hover:shadow-sm"
+                {loadingData ? (
+                  <p className="text-sm text-muted-foreground">Loading...</p>
+                ) : myContests.length > 0 ? (
+                  <div className="space-y-2">
+                    {myContests.map(({ def, result, ended }) => (
+                      <ContestProgressRow
+                        key={def.id}
+                        title={def.title}
+                        periodLabel={def.periodLabel}
+                        ended={ended}
+                        result={result}
                         onClick={() => navigate("/dashboard/contests")}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <p className="font-medium text-sm">{contest.name}</p>
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <Timer className="h-3 w-3 text-muted-foreground" />
-                              <p className="text-xs text-muted-foreground">
-                                Ends in {daysLeft} days
-                              </p>
-                            </div>
-                            {contest.description && (
-                              <p className="text-xs text-muted-foreground mt-0.5">{contest.description}</p>
-                            )}
-                          </div>
-                          <div className="text-right">
-                            <p className="text-sm font-semibold text-primary">
-                              #{contest.rank || Math.floor(Math.random() * 5) + 1}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              Your Rank
-                            </p>
-                          </div>
-                        </div>
-                        {contest.progress !== undefined && (
-                          <div className="mt-2">
-                            <div className="flex justify-between text-xs mb-0.5">
-                              <span className="text-muted-foreground">Progress</span>
-                              <span className="font-medium text-primary">{contest.progress}%</span>
-                            </div>
-                            <Progress value={contest.progress} className="h-1" />
-                            {contest.target && contest.achieved && (
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                {formatAFYC(contest.achieved)} / {formatAFYC(contest.target)}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-sm text-muted-foreground">
+                    <p>
+                      {isAdmin
+                        ? "See how many agents qualify for each 2026 campaign."
+                        : currentUserCode
+                          ? "You aren't eligible for any tracked campaign right now."
+                          : "Contest progress appears once your login is linked to your agent code."}
+                    </p>
+                    <Button variant="outline" size="sm" onClick={() => navigate("/dashboard/contests")}>
+                      Open contests
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -826,5 +772,51 @@ export default function Dashboard() {
         details={selectedStat?.details || []}
       />
     </DashboardLayout>
+  );
+}
+
+const formatContestValue = (n: number, unit: Unit) =>
+  unit === "RM" ? `RM${Math.round(n).toLocaleString("en-MY")}` : unit === "%" ? `${Math.round(n)}%` : Math.round(n).toLocaleString("en-MY");
+
+function ContestProgressRow({ title, periodLabel, ended, result, onClick }: {
+  title: string;
+  periodLabel: string;
+  ended: boolean;
+  result: ContestResult;
+  onClick: () => void;
+}) {
+  const h = result.headline;
+  const pct = h && h.target > 0 ? Math.min(100, Math.round((h.current / h.target) * 100)) : 0;
+  const status = result.achieved
+    ? result.achieved.name
+    : result.tiers.some((t) => t.qualified === null) ? "Needs data" : "Not yet";
+  return (
+    <button
+      type="button"
+      className="w-full text-left rounded-lg border p-2.5 transition-all duration-300 hover:bg-muted/50 hover:shadow-sm"
+      onClick={onClick}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-medium text-sm">{title}</p>
+          <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+            <Timer className="h-3 w-3" />{ended ? "Ended" : "Running"} · {periodLabel}
+          </p>
+        </div>
+        <Badge variant={result.achieved ? "default" : "outline"} className="shrink-0 text-[10px]">{status}</Badge>
+      </div>
+      {h && (
+        <div className="mt-2">
+          <div className="flex justify-between text-xs mb-0.5">
+            <span className="text-muted-foreground">{h.label}</span>
+            <span className="font-medium text-primary">{pct}%</span>
+          </div>
+          <Progress value={pct} className="h-1" />
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {formatContestValue(h.current, h.unit)} / {formatContestValue(h.target, h.unit)}
+          </p>
+        </div>
+      )}
+    </button>
   );
 }

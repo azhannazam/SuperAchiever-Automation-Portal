@@ -45,6 +45,7 @@ import {
   FileCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AgentLinkCard } from "@/components/admin/AgentLinkCard";
 import { format, parseISO, isValid } from "date-fns";
 import { cn } from "@/lib/utils";
 import { fetchAll } from "@/lib/fetchAll";
@@ -920,6 +921,9 @@ export default function Reports() {
             </CardFooter>
           </Card>
         </div>
+
+        {/* Manual account linking (agents without a matching email) */}
+        <AgentLinkCard />
 
         {/* History Section - Modern Design */}
         <Card className="border-none shadow-xl overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.3s" }}>
