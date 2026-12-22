@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "@/lib/api";
 import { useState, useCallback, useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -92,7 +93,7 @@ const formatDate = (dateString: string | null): string => {
 };
 
 export default function Reports() {
-  const { user, role, isLoading: authLoading } = useAuth();
+  const { user, role, isLoading: authLoading, isAdmin } = useAuth();
   
   // State Management
   const [isProcessing, setIsProcessing] = useState(false);
@@ -123,9 +124,8 @@ export default function Reports() {
   });
 
   const [apiStatus, setApiStatus] = useState<string>("checking");
-  const API_BASE_URL = "http://127.0.0.1:8000";
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
+  
 
   // --- Check API Connection ---
   const checkApiConnection = useCallback(async () => {

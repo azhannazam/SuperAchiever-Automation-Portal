@@ -85,7 +85,7 @@ const staggerContainer = {
 // ============================================================
 
 export default function Contests() {
-  const { user, role } = useAuth();
+  const { user, role, isAdmin } = useAuth();
   const [loading, setLoading] = useState(true);
   const [activeContest, setActiveContest] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -108,7 +108,7 @@ export default function Contests() {
   const [afycLeaderboard, setAfycLeaderboard] = useState<any[]>([]);
   const [growBigLeaderboard, setGrowBigLeaderboard] = useState<any[]>([]);
 
-  const isAdmin = useMemo(() => role === "admin" || user?.email === "admin@superachiever.com", [role, user]);
+  
 
   useEffect(() => { if (user) fetchAllData(); }, [user]);
   useEffect(() => { if (isAdmin) fetchUploadedData(); }, [isAdmin]);
@@ -350,9 +350,11 @@ export default function Contests() {
         const lapseRatio = calculateLapseRatio(p.agent_code, allActiveCases);
         const uploaded = uploadedEnacData.get(p.agent_code);
         
-        const pr13 = uploaded?.pr13 || p.pr13 || 0;
-        const cypr = uploaded?.cypr || p.cypr || 90;
-        const cpd = uploaded?.cpd_hours || p.cpd_hours || 0;
+        // PR13 / CYPR / CPD only exist in the admin's contest upload (not in profiles).
+        // TODO(Phase 4): remove the fake 90% CYPR default.
+        const pr13 = uploaded?.pr13 || 0;
+        const cypr = uploaded?.cypr || 90;
+        const cpd = uploaded?.cpd_hours || 0;
         
         const qualification = checkENACQualification(ticket, { ...p, cpd_hours: cpd, pr13, cypr }, lapseRatio, true);
         
@@ -397,7 +399,7 @@ export default function Contests() {
       const myTicket = calculateENACTicket(myENACStats.p1, myENACStats.p2, myCategory);
       const myLapseRatio = calculateLapseRatio(effectiveProfile.agent_code, allActiveCases);
       const myUploaded = uploadedEnacData.get(effectiveProfile.agent_code);
-      const myCpd = myUploaded?.cpd_hours || effectiveProfile.cpd_hours || 0;
+      const myCpd = myUploaded?.cpd_hours || ("cpd_hours" in effectiveProfile ? effectiveProfile.cpd_hours : 0) || 0;
       const myQualification = checkENACQualification(myTicket, { ...effectiveProfile, cpd_hours: myCpd }, myLapseRatio, true);
       
       setAgentData({
@@ -790,7 +792,7 @@ function ContestCard({ title, image, target, onClick, unit = "RM", color, isAdmi
             <div className={cn("p-3 rounded-xl text-white shadow-lg relative z-10", color)}>
               {icon}
             </div>
-            <Badge variant="ghost" className="bg-green-500/80 text-white font-bold text-[8px] uppercase tracking-wider animate-pulse backdrop-blur-sm border-none">
+            <Badge variant="outline" className="bg-green-500/80 text-white font-bold text-[8px] uppercase tracking-wider animate-pulse backdrop-blur-sm border-none">
               Active
             </Badge>
           </div>

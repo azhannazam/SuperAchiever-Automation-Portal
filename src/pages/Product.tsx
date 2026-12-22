@@ -149,7 +149,7 @@ const scaleOnHover = {
 };
 
 export default function ProductInformation() {
-  const { user, role } = useAuth();
+  const { user, role, isAdmin } = useAuth();
   const { toast } = useToast();
   const [activeCategory, setActiveCategory] = useState<"Investment Link" | "Traditional">("Investment Link");
   const [uploading, setUploading] = useState<string | null>(null);
@@ -158,7 +158,7 @@ export default function ProductInformation() {
   const [modalOpen, setModalOpen] = useState(false);
   const [hoveredProduct, setHoveredProduct] = useState<string | null>(null);
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
+  
 
   // --- FILE MANAGEMENT LOGIC ---
   const handleFileUpload = async (productId: string, type: 'brochure' | 'slide', file: File) => {

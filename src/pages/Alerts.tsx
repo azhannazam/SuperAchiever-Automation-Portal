@@ -60,7 +60,7 @@ const InfoIcon = ({ className }: { className?: string }) => (
 );
 
 export default function Alerts() {
-  const { user, role, isLoading } = useAuth();
+  const { user, role, isLoading, isAdmin } = useAuth();
   const [alerts, setAlerts] = useState<any[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
@@ -71,7 +71,7 @@ export default function Alerts() {
   const [selectedCase, setSelectedCase] = useState<any>(null);
   const [customMessage, setCustomMessage] = useState("");
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
+  
 
   // Calculate word count
   const currentWordCount = customMessage.trim() === "" ? 0 : customMessage.trim().split(/\s+/).length;

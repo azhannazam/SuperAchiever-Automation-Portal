@@ -17,7 +17,7 @@ interface RankingEntry {
 interface LiveRankingsProps {
   cases: any[];
   profiles: any[];
-  testMode?: boolean;
+  filterMode?: boolean;
   selectedMonth?: number;
   selectedYear?: number;
   currentUserCode?: string;
@@ -148,7 +148,7 @@ interface LiveRankingSectionProps {
   metric: "afyc" | "cases";
   cases: any[];
   profiles: any[];
-  testMode?: boolean;
+  filterMode?: boolean;
   selectedMonth?: number;
   selectedYear?: number;
   currentUserCode?: string;
@@ -161,7 +161,7 @@ function LiveRankingSection({
   metric, 
   cases, 
   profiles, 
-  testMode, 
+  filterMode, 
   selectedMonth, 
   selectedYear,
   currentUserCode,
@@ -173,7 +173,7 @@ function LiveRankingSection({
 
   // Helper to filter cases based on test mode
   const getFilteredCases = () => {
-    if (!testMode || selectedMonth === undefined || selectedYear === undefined) {
+    if (!filterMode || selectedMonth === undefined || selectedYear === undefined) {
       return cases;
     }
     
@@ -278,10 +278,10 @@ function LiveRankingSection({
     if (cases.length > 0 && profiles.length > 0) {
       calculateRankings();
     }
-  }, [cases, profiles, activeCategory, metric, testMode, selectedMonth, selectedYear, currentUserCode]);
+  }, [cases, profiles, activeCategory, metric, filterMode, selectedMonth, selectedYear, currentUserCode]);
 
   const getFilterText = () => {
-    if (testMode && selectedMonth !== undefined && selectedYear !== undefined) {
+    if (filterMode && selectedMonth !== undefined && selectedYear !== undefined) {
       return `${monthOptions[selectedMonth]?.label} ${selectedYear}`;
     }
     return null;
@@ -366,7 +366,7 @@ function LiveRankingSection({
   );
 }
 
-export function LiveRankings({ cases, profiles, testMode = false, selectedMonth, selectedYear, currentUserCode }: LiveRankingsProps) {
+export function LiveRankings({ cases, profiles, filterMode = false, selectedMonth, selectedYear, currentUserCode }: LiveRankingsProps) {
   return (
     <div className="grid gap-6 md:grid-cols-2 lg:col-span-2">
       <LiveRankingSection
@@ -375,7 +375,7 @@ export function LiveRankings({ cases, profiles, testMode = false, selectedMonth,
         metric="afyc"
         cases={cases}
         profiles={profiles}
-        testMode={testMode}
+        filterMode={filterMode}
         selectedMonth={selectedMonth}
         selectedYear={selectedYear}
         currentUserCode={currentUserCode}
@@ -386,7 +386,7 @@ export function LiveRankings({ cases, profiles, testMode = false, selectedMonth,
         metric="cases"
         cases={cases}
         profiles={profiles}
-        testMode={testMode}
+        filterMode={filterMode}
         selectedMonth={selectedMonth}
         selectedYear={selectedYear}
         currentUserCode={currentUserCode}

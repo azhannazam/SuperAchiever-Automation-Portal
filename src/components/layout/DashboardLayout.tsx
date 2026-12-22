@@ -41,7 +41,7 @@ interface DashboardLayoutProps {
 }
 
 export default function DashboardLayout({ children }: DashboardLayoutProps) {
-  const { user, role, signOut } = useAuth();
+  const { user, role, signOut, isAdmin } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -52,7 +52,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     location.pathname.includes("/cases") || location.pathname.includes("/today-cases")
   );
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
+  
 
   const handleSignOut = async () => {
     await signOut();

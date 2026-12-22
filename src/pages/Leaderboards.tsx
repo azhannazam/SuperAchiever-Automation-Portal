@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -164,7 +165,7 @@ const isActiveStatus = (status: string): boolean => {
 };
 
 export default function Leaderboards() {
-  const { user, role, isLoading } = useAuth();
+  const { user, role, isLoading, isAdmin } = useAuth();
   const [activeCategory, setActiveCategory] = useState("GAD");
   const [leaderboardData, setLeaderboardData] = useState<Record<string, LeaderboardEntry[]>>({
     GAD: [], AD: [], AGM: [], Agt: []
@@ -195,8 +196,7 @@ export default function Leaderboards() {
   const [exporting, setExporting] = useState(false);
   const [activeMembersCount, setActiveMembersCount] = useState(0);
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
-  const API_BASE_URL = "http://127.0.0.1:8000";
+  
 
   useEffect(() => {
     if (user) {
@@ -551,7 +551,7 @@ export default function Leaderboards() {
     }));
   };
 
-  const fetchAllCasesWithPagination = async (table: string, select: string, pageSize: number = 1000) => {
+  const fetchAllCasesWithPagination = async (table: "cases" | "profiles", select: string, pageSize: number = 1000) => {
     let allData: any[] = [];
     let page = 0;
     let hasMore = true;

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -159,7 +160,7 @@ const monthOptions = [
 ];
 
 export default function Dashboard() {
-  const { user, role, isLoading } = useAuth();
+  const { user, role, isLoading, isAdmin } = useAuth();
   const navigate = useNavigate();
   const [cases, setCases] = useState<CaseData[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -177,8 +178,7 @@ export default function Dashboard() {
   
   const [currentUserCode, setCurrentUserCode] = useState<string>("");
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
-  const API_BASE_URL = "http://127.0.0.1:8000";
+  
 
   const getCurrentDate = () => {
     if (filterMode) {
@@ -238,16 +238,8 @@ export default function Dashboard() {
           return;
         }
       }
-      
-      const { data, error } = await supabase
-        .from("reports_history")
-        .select("upload_date")
-        .order("upload_date", { ascending: false })
-        .limit(1);
-      
-      if (!error && data && data.length > 0) {
-        setLastUploadDate(data[0].upload_date);
-      }
+      // (A Supabase fallback used to query "reports_history", which does not exist.
+      //  Upload history moves into Supabase in Phase 3.)
     } catch (error) {
       console.error("Error fetching last upload date:", error);
     }
@@ -255,31 +247,10 @@ export default function Dashboard() {
 
   const fetchContestsFromSupabase = async () => {
     try {
-      const { data, error } = await supabase
-        .from("contests")
-        .select("*")
-        .gte("end_date", new Date().toISOString())
-        .order("end_date", { ascending: true })
-        .limit(3);
-      
-      if (data && data.length > 0) {
-        const contestsWithProgress = data.map(contest => {
-          let progress = 0;
-          
-          if (contest.name === "NAIS Contest") {
-            const totalAfyc = cases.reduce((sum, c) => sum + (Number(c.premium) || 0), 0);
-            progress = Math.min(100, Math.round((totalAfyc / (contest.target || 100000)) * 100));
-          } else if (contest.name === "Etiqua Contest") {
-            progress = Math.min(100, Math.round((cases.length / (contest.target || 50)) * 100));
-          } else {
-            progress = Math.floor(Math.random() * 100);
-          }
-          
-          const rank = Math.floor(Math.random() * 5) + 1;
-          return { ...contest, progress, rank };
-        });
-        setContests(contestsWithProgress);
-      } else {
+      // TODO(Phase 4): replace these placeholder cards with real contest progress.
+      // (The old code queried a "contests" table that does not exist, so this
+      //  fallback was always what users saw.)
+      {
         const totalAfyc = cases.reduce((sum, c) => sum + (Number(c.premium) || 0), 0);
         const totalCases_ = cases.length;
         

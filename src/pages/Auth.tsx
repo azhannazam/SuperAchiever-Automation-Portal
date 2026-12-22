@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,7 +62,11 @@ const pulseGlow = {
 
 export default function Auth() {
   const { user, isLoading } = useAuth();
+  const location = useLocation();
   const [activeTab, setActiveTab] = useState<"login" | "signup">("login");
+  const from = (location.state as { from?: string } | null)?.from;
+  // Only allow internal app paths (prevents open-redirect tricks).
+  const redirectTo = from && (from.startsWith("/dashboard") || from === "/contest-memo") ? from : "/dashboard";
 
   if (isLoading) {
     return (
@@ -78,7 +82,7 @@ export default function Auth() {
   }
 
   if (user) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={redirectTo} replace />;
   }
 
   return (

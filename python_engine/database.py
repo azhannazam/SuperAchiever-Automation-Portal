@@ -1,5 +1,4 @@
 # python_engine/database.py
-from supabase import create_client
 from supabase_client import supabase
 import os
 from datetime import datetime
@@ -9,37 +8,12 @@ import time
 import re
 import math
 from typing import Tuple, Optional
-from pathlib import Path
-from dotenv import load_dotenv
 
 # Import TransferManager
 from manage_transfers import TransferManager
 
-# Initialize Transfer Manager
+# Initialize Transfer Manager (uses the shared client from supabase_client)
 transfer_manager = TransferManager() if supabase else None
-
-# Load from root .env file
-env_path = Path(__file__).parent.parent / '.env'
-print(f"📁 Looking for .env at: {env_path}")
-load_dotenv(dotenv_path=env_path)
-
-# Use the credentials from your project
-url = os.getenv("VITE_SUPABASE_URL")
-key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
-
-print(f"🔑 URL found: {'✅' if url else '❌'}")
-print(f"🔑 Key found: {'✅' if key else '❌'}")
-
-if not url or not key:
-    print("⚠️ WARNING: Missing Supabase credentials!")
-    print(f"VITE_SUPABASE_URL: {url}")
-    print(f"SUPABASE_SERVICE_ROLE_KEY: {'[SET]' if key else '[NOT SET]'}")
-    supabase = None
-    transfer_manager = None
-else:
-    print("✅ Supabase credentials loaded successfully")
-    supabase = create_client(url, key)
-    transfer_manager = TransferManager()
 
 def parse_date(date_value):
     """Helper function to parse dates from various formats"""
@@ -464,7 +438,9 @@ def sync_to_supabase_optimized(df: pd.DataFrame, batch_size: int = 50) -> Tuple[
     print(f"  ❌ Missing codes: {len(missing_codes)}")
     
     if missing_codes:
-        filename = f"missing_agent_codes_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+        logs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+        os.makedirs(logs_dir, exist_ok=True)
+        filename = os.path.join(logs_dir, f"missing_agent_codes_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt")
         with open(filename, 'w') as f:
             f.write(f"Missing Agent Codes Report\n")
             f.write(f"Generated: {datetime.now().isoformat()}\n")

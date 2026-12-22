@@ -1,0 +1,15 @@
+{
+  "name": "SuperAchiever Portal",
+  "short_name": "SuperAchiever",
+  "description": "SuperAchiever agency performance portal",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "icons": [
+    { "src": "/logo.png", "sizes": "1080x1080", "type": "image/png", "purpose": "any" },
+    { "src": "/logo.png", "sizes": "1080x1080", "type": "image/png", "purpose": "maskable" }
+  ]
+}

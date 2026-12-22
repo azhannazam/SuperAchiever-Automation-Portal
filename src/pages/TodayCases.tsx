@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -171,15 +172,14 @@ const StatusBadge = ({ status }: { status: string }) => {
 };
 
 export default function TodayCases() {
-  const { user, role, isLoading } = useAuth();
+  const { user, role, isLoading, isAdmin } = useAuth();
   const [cases, setCases] = useState<Case[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastUploadInfo, setLastUploadInfo] = useState<{ date: string; fileName: string } | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [exporting, setExporting] = useState(false);
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
-  const API_BASE_URL = "http://127.0.0.1:8000";
+  
 
   useEffect(() => {
     if (user) {

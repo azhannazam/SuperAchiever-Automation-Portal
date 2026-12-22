@@ -240,7 +240,7 @@ const parseDateInput = (dateString: string): Date | null => {
 const paymentFrequencyOptions = ["all", "Monthly", "Yearly", "Quarterly"];
 
 export default function Cases() {
-  const { user, role, isLoading } = useAuth();
+  const { user, role, isLoading, isAdmin } = useAuth();
   const [allCases, setAllCases] = useState<Case[]>([]); // ALL cases for stats
   const [displayCases, setDisplayCases] = useState<Case[]>([]); // Paginated cases for table
   const [loading, setLoading] = useState(true);
@@ -264,7 +264,7 @@ export default function Cases() {
   const [toCalendarOpen, setToCalendarOpen] = useState(false);
 
   const PAGE_SIZE = 50;
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
+  
 
   useEffect(() => {
     if (user) {
