@@ -81,11 +81,12 @@ describe("route guards (logged in)", () => {
     await waitFor(() => expect(screen.getByText("REPORTS")).toBeInTheDocument());
   });
 
-  it("admin email bridge (case-insensitive) is admin", async () => {
+  it("admin comes only from user_roles (the old email shortcut is gone)", async () => {
     authState.session = makeSession("Admin@SuperAchiever.com");
     authState.roleResult = Promise.resolve({ data: null, error: null });
     renderAt("/dashboard/reports");
-    await waitFor(() => expect(screen.getByText("REPORTS")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("where")).toBeInTheDocument()); // redirected away
+    expect(screen.queryByText("REPORTS")).toBeNull();
   });
 
   it("does not redirect while role is still loading (no flash), then admits admin", async () => {

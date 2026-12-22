@@ -19,7 +19,12 @@ export function AgentLinkCard() {
   const link = async () => {
     if (!code.trim() || !email.trim()) return toast.error("Enter both the agent code and the login email.");
     setBusy("link");
-    const result = await adminLinkAgent(code, email);
+    let result = await adminLinkAgent(code, email);
+    if (!result.ok && result.alreadyLinked &&
+        window.confirm(`Agent ${code.trim().toUpperCase()} is already linked to another login. Move it to ${email.trim()}? ` +
+          "The other login will lose access to this agent's data.")) {
+      result = await adminLinkAgent(code, email, true);
+    }
     setBusy(null);
     if (result.ok) {
       toast.success(`Linked ${result.agentCode} (${result.fullName ?? "agent"}) to ${email.trim()}.`);
@@ -46,7 +51,8 @@ export function AgentLinkCard() {
         </CardTitle>
         <CardDescription>
           Agents normally link themselves at sign-up (their email must match the master listing). Use this when
-          an agent's listing has no email or a different one. The agent must have signed up first.
+          an agent's listing has no email or a different one: the agent signs up with their own email (the form
+          lets them continue after a mismatch warning), then you link their code to that email here.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-[1fr_1.5fr_auto_auto] sm:items-end">

@@ -31,7 +31,7 @@ export function linkErrorMessage(error: { code?: string; message?: string } | nu
   return key ? MESSAGES[key] : error.message || "Something went wrong. Please try again.";
 }
 
-export interface LinkResult { ok: boolean; agentCode?: string; fullName?: string; message?: string }
+export interface LinkResult { ok: boolean; agentCode?: string; fullName?: string; message?: string; alreadyLinked?: boolean }
 
 /** Link the signed-in user to their agent profile (email must match the master listing). */
 export async function linkMyAgentProfile(agentCode: string): Promise<LinkResult> {
@@ -56,13 +56,17 @@ export async function checkAgentSignup(agentCode: string, email: string): Promis
   return data ? "ok" : "mismatch";
 }
 
-/** Admin: link an agent code to the login with this email. */
-export async function adminLinkAgent(agentCode: string, userEmail: string): Promise<LinkResult> {
+/** Admin: link an agent code to the login with this email. `force` moves a profile
+ * that is already linked to another login (the caller must confirm first). */
+export async function adminLinkAgent(agentCode: string, userEmail: string, force = false): Promise<LinkResult> {
   const { data, error } = await supabase.rpc("admin_link_agent", {
     p_agent_code: normalizeAgentCode(agentCode),
     p_user_email: userEmail.trim(),
+    p_force: force,
   });
-  if (error) return { ok: false, message: linkErrorMessage(error) };
+  if (error) {
+    return { ok: false, message: linkErrorMessage(error), alreadyLinked: (error.message ?? "").includes("profile_already_linked") };
+  }
   const row = Array.isArray(data) ? data[0] : null;
   if (!row) return { ok: false, message: "Linking failed. Please try again." };
   return { ok: true, agentCode: row.agent_code, fullName: row.full_name };

@@ -156,6 +156,12 @@ export function monthsIn(r: Range, now: Date): Range[] {
 const isLapsed = (status: string | null | undefined) =>
   classifyStatus(status) === "other" && /lapse|surrender|terminat/i.test(status ?? "");
 
+/** Lapse ratio requirement; says so when the data can't show lapses at all. */
+function lapseReq(data: ContestData, code: string, window: Range): Requirement {
+  return below("Lapse ratio", data.lapseRatio(code, window), 20, "%",
+    data.hasLapseData ? undefined : "No lapsed or surrendered policies appear in the uploaded data, so 0% is assumed");
+}
+
 const rm = (n: number) => `RM${Math.round(n).toLocaleString("en-MY")}`;
 
 // ------------------------------------------------------------------ data index
@@ -170,6 +176,9 @@ export class ContestData {
   private casesBy = new Map<string, CaseLike[]>();
   private memo = new Map<string, unknown>();
 
+  /** False when no case in the data has a lapsed/surrendered status (the ratio is then unverifiable). */
+  readonly hasLapseData: boolean;
+
   constructor(
     cases: CaseLike[],
     readonly profiles: ContestProfile[],
@@ -177,6 +186,7 @@ export class ContestData {
     now: Date = new Date(),
   ) {
     this.now = now;
+    this.hasLapseData = cases.some((c) => isLapsed(c.status));
     for (const p of profiles) {
       const code = p.agent_code?.trim().toUpperCase();
       if (!code) continue;
@@ -350,7 +360,7 @@ function enacPersonal(data: ContestData, p: ContestProfile): { tiers: Tier[]; ca
   const q = data.qualityOf(p.agent_code);
   const quality = [
     persistencyReq(q, persistencyMinByRank(rankCategory(p.rank))),
-    below("Lapse ratio", data.lapseRatio(p.agent_code, ENAC_WINDOW), 20, "%"),
+    lapseReq(data, p.agent_code, ENAC_WINDOW),
     cpdReq(q, 15),
   ];
   const levels = isRookie
@@ -442,7 +452,7 @@ const experience: ContestDef = {
     const q = data.qualityOf(code);
     const quality = [
       persistencyReq(q, persistencyMinByRank(cat)),
-      below("Lapse ratio", data.lapseRatio(code, EXPERIENCE_WINDOW), 20, "%"),
+      lapseReq(data, code, EXPERIENCE_WINDOW),
       cpdReq(q, 15),
     ];
     const notes = ["Counts AFYC in force from 1 Jan to 30 Jun 2026."];
@@ -597,7 +607,7 @@ const allStars: ContestDef = {
     const q = data.qualityOf(code);
     const quality = [
       persistencyReq(q, group ? 80 : 85),
-      below("Lapse ratio", data.lapseRatio(code, ALLSTARS_WINDOW), 20, "%"),
+      lapseReq(data, code, ALLSTARS_WINDOW),
       cpdReq(q, 30),
     ];
     const label = cat === "AGENT" ? "AFYC" : group ? "Group AFYC" : "Direct AFYC";
@@ -632,7 +642,7 @@ function aspirantRookie(data: ContestData, p: ContestProfile): { tiers: Tier[]; 
   const q = data.qualityOf(code);
   const quality = [
     persistencyReq(q, 90),
-    below("Lapse ratio", data.lapseRatio(code, ASPIRANT_WINDOW), 20, "%"),
+    lapseReq(data, code, ASPIRANT_WINDOW),
     cpdReq(q, 18),
   ];
   if (year === 2) {
@@ -653,8 +663,11 @@ function aspirantRookie(data: ContestData, p: ContestProfile): { tiers: Tier[]; 
     current: lowest,
     target: 3_000,
     unit: "RM",
-    met: lowest === null ? null : lowest >= 3_000,
-    note: amounts.length ? `Lowest month ${rm(lowest ?? 0)} over ${amounts.length} month(s)` : "No full month after month 0 yet",
+    // Appointed in the window's last month: no month after month 0 exists, so it can't be met.
+    met: lowest === null ? (data.ended(ASPIRANT_WINDOW) ? false : null) : lowest >= 3_000,
+    note: amounts.length
+      ? `Lowest month ${rm(lowest ?? 0)} over ${amounts.length} month(s)`
+      : data.ended(ASPIRANT_WINDOW) ? "No month after month 0 fell inside the campaign" : "No full month after month 0 yet",
   };
   return { category: "Rookie Year 1", tiers: [tier("Qualifier", "1 ticket to All-Stars Aspirant 2026", [req, ...quality])] };
 }
@@ -716,7 +729,7 @@ const consistent: ContestDef = {
     const q = data.qualityOf(code);
     const quality = [
       persistencyReq(q, 90),
-      below("Lapse ratio", data.lapseRatio(code, CONSISTENT_WINDOW), 20, "%"),
+      lapseReq(data, code, CONSISTENT_WINDOW),
       cpdReq(q, 15),
     ];
     const tiers: Tier[] = [];
@@ -819,15 +832,18 @@ const growBig: ContestDef = {
     const q = data.qualityOf(code);
     const quality = [
       persistencyReq(q, cat === "GAD" ? 80 : 85),
-      below("Lapse ratio", data.lapseRatio(code, GROWBIG_WINDOW), 20, "%"),
+      lapseReq(data, code, GROWBIG_WINDOW),
       cpdReq(q, 15),
     ];
     const tiers: Tier[] = [];
     const kinds: Array<["direct" | "group", typeof GROWBIG_DIRECT_Q]> = cat === "GAD"
       ? [["direct", GROWBIG_DIRECT_Q], ["group", GROWBIG_GROUP_Q]]
       : [["direct", GROWBIG_DIRECT_Q]];
+    const direct = data.team(code, "direct");
+    const directCodes = new Set(direct.map((m) => m.agent_code));
     for (const [kind, spec] of kinds) {
-      const members = data.team(code, kind);
+      // Memo 008 Nota 3: Direct achievement is deducted from the Group calculation.
+      const members = kind === "direct" ? direct : data.team(code, "group").filter((m) => !directCodes.has(m.agent_code));
       for (const [qName, months] of QUARTERS) {
         const quarter = { start: months[0].start, end: months[2].end };
         const afyc = data.teamAfyc(members, quarter);

@@ -42,13 +42,8 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Temporary bridge: user_roles is empty today, so the admin account is recognised
-// by email. Configure with VITE_ADMIN_EMAILS (comma separated). Real enforcement
-// must come from Supabase RLS / user_roles (Phase 6).
-const ADMIN_EMAILS = (import.meta.env.VITE_ADMIN_EMAILS || "admin@superachiever.com")
-  .split(",")
-  .map((e: string) => e.trim().toLowerCase())
-  .filter(Boolean);
+// Admin = a row in user_roles with role "admin" (the same check the database uses in
+// public.is_admin(), so the UI never offers admin actions the database would refuse).
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -201,7 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRole(null);
   };
 
-  const isAdmin = role === "admin" || (!!user?.email && ADMIN_EMAILS.includes(user.email.toLowerCase()));
+  const isAdmin = role === "admin";
 
   return (
     <AuthContext.Provider

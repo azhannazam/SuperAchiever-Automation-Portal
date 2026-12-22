@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Loader2, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { clearRecovery, isRecovery, markRecovery } from "@/lib/recovery";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,12 +22,19 @@ export default function ResetPassword() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [waited, setWaited] = useState(false);
+  // Only someone who followed a reset link may set a password here without the
+  // current one (an open session on a shared device is not enough).
+  const [recovery, setRecovery] = useState(isRecovery());
 
   // The recovery session arrives a moment after the page loads (parsed from the link).
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), 3000);
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") setWaited(true);
+      if (event === "PASSWORD_RECOVERY") {
+        markRecovery();
+        setRecovery(true);
+        setWaited(true);
+      }
     });
     return () => {
       clearTimeout(timer);
@@ -43,11 +51,12 @@ export default function ResetPassword() {
     const { error: updateError } = await updatePassword(password);
     setSaving(false);
     if (updateError) return setError(updateError.message || "Could not update the password.");
+    clearRecovery();
     toast.success("Password updated. You're signed in.");
     navigate("/dashboard", { replace: true });
   };
 
-  const linkMissing = !isLoading && !user && waited;
+  const linkMissing = !isLoading && waited && (!user || !recovery);
 
   return (
     <div className="min-h-dvh flex items-center justify-center p-4 bg-gradient-to-br from-blue-900 via-blue-800 to-yellow-700">
@@ -57,7 +66,7 @@ export default function ResetPassword() {
           <CardDescription>Choose a new password for your SuperAchiever account.</CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading || (!user && !waited) ? (
+          {isLoading || (!waited && (!user || !recovery)) ? (
             <div className="flex justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
             </div>

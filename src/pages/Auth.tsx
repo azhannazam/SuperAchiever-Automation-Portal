@@ -487,6 +487,9 @@ function SignupForm({ onSuccess }: { onSuccess: () => void }) {
   const { signUp } = useAuth();
   const [fullName, setFullName] = useState("");
   const [agentCode, setAgentCode] = useState("");
+  // Set after a mismatch warning: the next submit creates an unlinked account
+  // that the admin links by hand.
+  const [mismatchAcknowledged, setMismatchAcknowledged] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -525,12 +528,14 @@ function SignupForm({ onSuccess }: { onSuccess: () => void }) {
     setIsSubmitting(true);
     // The agent code must belong to this email in the master listing.
     const check = await checkAgentSignup(agentCode, email);
-    if (check === "mismatch") {
+    if (check === "mismatch" && !mismatchAcknowledged) {
       setIsSubmitting(false);
+      setMismatchAcknowledged(true);
       setErrors({
         agentCode:
-          "This agent code and email don't match our master listing (or the code is already registered). " +
-          "Use the email your agency has on file, or ask your admin.",
+          "This agent code and email don't match our master listing (or the code is already registered), so your " +
+          "account can't link automatically. Check both, or press Create Account again to sign up anyway — your " +
+          "admin can then link your account by hand.",
       });
       return;
     }
@@ -544,9 +549,12 @@ function SignupForm({ onSuccess }: { onSuccess: () => void }) {
         toast.error(error.message || "Failed to create account");
       }
     } else {
-      toast.success("Account created! Confirm your email, then sign in — your agent profile links automatically.", {
-        duration: 10000,
-      });
+      toast.success(
+        check === "mismatch"
+          ? "Account created! Confirm your email, then sign in. Ask your admin to link your agent code."
+          : "Account created! Confirm your email, then sign in — your agent profile links automatically.",
+        { duration: 10000 },
+      );
       onSuccess();
     }
   };
@@ -612,7 +620,7 @@ function SignupForm({ onSuccess }: { onSuccess: () => void }) {
             autoComplete="off"
             placeholder="As in the master listing"
             value={agentCode}
-            onChange={(e) => setAgentCode(e.target.value)}
+            onChange={(e) => { setAgentCode(e.target.value); setMismatchAcknowledged(false); }}
             className={cn(
               "pl-10 rounded-xl border-slate-200 focus:border-blue-500 focus:ring-blue-500/20 transition-all duration-300 uppercase",
               errors.agentCode && "border-destructive"
@@ -638,7 +646,7 @@ function SignupForm({ onSuccess }: { onSuccess: () => void }) {
             type="email"
             placeholder="you@example.com"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setMismatchAcknowledged(false); }}
             className={cn(
               "pl-10 rounded-xl border-slate-200 focus:border-blue-500 focus:ring-blue-500/20 transition-all duration-300",
               errors.email && "border-destructive"

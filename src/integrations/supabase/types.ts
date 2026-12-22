@@ -265,7 +265,7 @@ export type Database = {
     }
     Functions: {
       admin_link_agent: {
-        Args: { p_agent_code: string; p_user_email: string }
+        Args: { p_agent_code: string; p_user_email: string; p_force?: boolean }
         Returns: { agent_code: string; full_name: string }[]
       }
       admin_unlink_agent: {

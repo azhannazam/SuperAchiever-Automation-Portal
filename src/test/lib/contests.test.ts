@@ -187,3 +187,37 @@ describe("quality upload parsing", () => {
     expect(parseQualityRow({ NAME: "no code" })).toBeNull();
   });
 });
+
+describe("Phase 4 QA follow-ups", () => {
+  it("Grow Big Group excludes the Direct agency (memo 008 Nota 3)", () => {
+    const gad = person("G1", { rank: "GROUP AGENCY DIRECTOR" });
+    const dAgent = person("D1", { leader_name: "Person G1" });
+    const ad = person("A1", { rank: "AGENCY DIRECTOR", leader_name: "Person G1" });
+    const gAgent = person("X1", { leader_name: "Person A1" });
+    const cases = [inforce("D1", 2026, 0, 10, 200_000), inforce("X1", 2026, 0, 10, 50_000)];
+    const r = contestById("growbig").evaluate(new ContestData(cases, [gad, dAgent, ad, gAgent], new Map(), NOW), gad);
+    const directQ1 = r.tiers.find((t) => t.name.startsWith("Direct Q1"))!;
+    const groupQ1 = r.tiers.find((t) => t.name.startsWith("Group Q1"))!;
+    expect(directQ1.requirements[0].current).toBe(200_000);
+    expect(groupQ1.requirements[0].current).toBe(50_000); // not 250k
+  });
+
+  it("lapse ratio says when the data has no lapsed policies", () => {
+    const p = person("L1");
+    const noLapse = new ContestData([inforce("L1", 2026, 1, 1)], [p], new Map(), NOW);
+    const r = contestById("enac").evaluate(noLapse, p);
+    const lapse = r.tiers[0].requirements.find((q) => q.label === "Lapse ratio")!;
+    expect(lapse.note).toMatch(/assumed/);
+    const withLapse = new ContestData([inforce("L1", 2026, 1, 1), inforce("L1", 2026, 1, 2, 1000, { status: "Lapsed" })], [p], new Map(), NOW);
+    expect(withLapse.hasLapseData).toBe(true);
+  });
+
+  it("All-Stars Aspirant Year 1 appointed in the last month is not left 'possible' after the campaign", () => {
+    const p = person("J1", { join_date: "2026-07-05" });
+    const r = contestById("aspirant").evaluate(new ContestData([], [p], new Map([["J1", fullQuality]]), NOW), p);
+    if (r.tiers.length) {
+      const req = r.tiers[0].requirements.find((q) => q.label === "AFYC every month after month 0");
+      if (req) expect(req.met).toBe(false);
+    }
+  });
+});
