@@ -1,15 +1,19 @@
-import os
-from excel_bot import process_report_316
+"""Command-line import of a Report 316 file (same code path as the website upload).
 
-# 1. Provide the path to your raw Excel report
-# Place your Report 316 inside the python_engine folder for this test
-raw_file = "Report_316_Actual_Feb.xlsx" 
+Usage:  python run.py "CR316 report.xlsx"
+"""
+import json
+import sys
+
+from excel_bot import ImportFailed, process_report_316
 
 if __name__ == "__main__":
-    if os.path.exists(raw_file):
-        print("🤖 Starting SuperAchiever Bot...")
-        count, output = process_report_316(raw_file)
-        print(f"✅ Success! Processed {count} records and synced to Supabase.")
-        print(f"📁 Clean report saved at: {output}")
-    else:
-        print(f"❌ Error: Could not find {raw_file} in the python_engine folder.")
+    if len(sys.argv) < 2:
+        print(__doc__)
+        sys.exit(1)
+    try:
+        result = process_report_316(sys.argv[1], progress=lambda pct, stage: print(f"[{pct:3d}%] {stage}"))
+    except ImportFailed as exc:
+        print(f"❌ Import failed: {exc}")
+        sys.exit(2)
+    print(json.dumps({k: v for k, v in result.items() if k != "unknown_agent_sample"}, indent=2, default=str))

@@ -63,11 +63,12 @@ interface ReportHistory {
   id: string;
   fileName: string;
   uploadDate: string;
-  status: "success" | "partial" | "error";
+  status: "success" | "processing" | "error";
   records: number;
-  outputFile?: string;
   type?: string;
-  file_size_mb?: number;
+  file_size_mb?: number | null;
+  error?: string | null;
+  details?: Record<string, unknown>;
 }
 
 interface AgentMasterStats {
@@ -80,6 +81,18 @@ interface AgentMasterStats {
 }
 
 const EXCEL_FILE_RE = /\.(xlsx|xls|xlsb)$/i;
+
+/** Plain-language summary of a finished import (records saved + anything skipped). */
+function completionMessage(status: { records?: number; details?: Record<string, unknown> }): string {
+  const d = status.details ?? {};
+  const n = (k: string) => (typeof d[k] === "number" ? (d[k] as number) : 0);
+  const parts = [`Done: ${(status.records ?? 0).toLocaleString()} records saved.`];
+  const unknown = n("skipped_unknown_agent");
+  if (unknown) parts.push(`${unknown.toLocaleString()} rows skipped (agent code not in the master listing).`);
+  const failed = n("failed_rows");
+  if (failed) parts.push(`${failed.toLocaleString()} rows could not be saved.`);
+  return parts.join(" ");
+}
 
 // Polling gives up after this many consecutive failed requests, or this long overall.
 const MAX_POLL_ERRORS = 5;
@@ -334,7 +347,7 @@ export default function Reports() {
               setSelectedMasterFile(null);
               
               await fetchDashboardStats();
-              toast.success('Operation completed successfully!');
+              toast.success(completionMessage(status));
               
             } else if (status.status === 'failed') {
               clearInterval(pollInterval);
@@ -928,10 +941,12 @@ export default function Reports() {
                       <div className="flex items-start gap-4">
                         <div className={cn(
                           "p-2 rounded-xl transition-all duration-300 group-hover:scale-110",
-                          item.status === "success" ? "bg-emerald-100" : "bg-red-100"
+                          item.status === "success" ? "bg-emerald-100" : item.status === "processing" ? "bg-amber-100" : "bg-red-100"
                         )}>
                           {item.status === "success" ? (
                             <FileCheck className="h-5 w-5 text-emerald-600" />
+                          ) : item.status === "processing" ? (
+                            <Clock className="h-5 w-5 text-amber-600" />
                           ) : (
                             <AlertCircle className="h-5 w-5 text-red-600" />
                           )}
@@ -958,19 +973,28 @@ export default function Reports() {
                         <Badge 
                           className={cn(
                             "px-3 py-1 text-xs font-bold",
-                            item.status === "success" ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" : "bg-red-100 text-red-700 hover:bg-red-100"
+                            item.status === "success" ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100"
+                              : item.status === "processing" ? "bg-amber-100 text-amber-700 hover:bg-amber-100"
+                              : "bg-red-100 text-red-700 hover:bg-red-100"
                           )}
                         >
-                          {item.records.toLocaleString()} RECORDS
+                          {(item.records ?? 0).toLocaleString()} RECORDS
                         </Badge>
                         <p className="text-xs mt-1 text-slate-400 capitalize flex items-center gap-1 justify-start sm:justify-end">
                           {item.status === "success" ? (
                             <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                          ) : item.status === "processing" ? (
+                            <Clock className="h-3 w-3 text-amber-500" />
                           ) : (
                             <AlertCircle className="h-3 w-3 text-red-500" />
                           )}
-                          {item.status}
+                          {item.status === "error" ? "failed" : item.status}
                         </p>
+                        {item.status === "error" && item.error && (
+                          <p className="text-xs mt-1 text-red-500 max-w-xs sm:ml-auto break-words" title={item.error}>
+                            {item.error}
+                          </p>
+                        )}
                       </div>
                     </div>
                   ))}

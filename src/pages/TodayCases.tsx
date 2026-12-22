@@ -154,7 +154,7 @@ export default function TodayCases() {
 
   const fetchLastUploadInfo = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/history?limit=1`);
+      const response = await fetch(`${API_BASE_URL}/api/history?limit=1&status=success&type=report_316`);
       if (response.ok) {
         const historyData = await response.json();
         if (historyData && historyData.length > 0) {
