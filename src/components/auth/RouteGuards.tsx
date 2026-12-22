@@ -16,7 +16,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
   const location = useLocation();
   if (isLoading) return <FullPageSpinner />;
-  if (!user) return <Navigate to="/auth" replace state={{ from: location.pathname }} />;
+  if (!user) return <Navigate to="/auth" replace state={{ from: location.pathname + location.search + location.hash }} />;
   return <>{children}</>;
 }
 
@@ -25,7 +25,7 @@ export function AdminRoute({ children }: { children: ReactNode }) {
   const { user, isAdmin, isLoading } = useAuth();
   const location = useLocation();
   if (isLoading) return <FullPageSpinner />;
-  if (!user) return <Navigate to="/auth" replace state={{ from: location.pathname }} />;
+  if (!user) return <Navigate to="/auth" replace state={{ from: location.pathname + location.search + location.hash }} />;
   if (!isAdmin) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 }

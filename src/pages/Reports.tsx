@@ -153,7 +153,7 @@ export default function Reports() {
       setApiStatus("disconnected");
       return false;
     }
-  }, [API_BASE_URL]);
+  }, []);
 
   // --- Fetch Dashboard Stats with Status Filtering ---
   const fetchDashboardStats = useCallback(async () => {
@@ -219,7 +219,7 @@ export default function Reports() {
     } catch (err) {
       console.error("Error fetching stats:", err);
     }
-  }, [API_BASE_URL, checkApiConnection]);
+  }, [checkApiConnection]);
 
   // --- Poll for job status ---
   useEffect(() => {
@@ -271,7 +271,7 @@ export default function Reports() {
     return () => {
       if (pollInterval) clearInterval(pollInterval);
     };
-  }, [currentJobId, API_BASE_URL, fetchDashboardStats]);
+  }, [currentJobId, fetchDashboardStats]);
 
   // Load stats on mount and set up periodic refresh
   useEffect(() => {

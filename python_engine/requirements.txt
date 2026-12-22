@@ -9,3 +9,4 @@ pyxlsb==1.0.10
 xlrd==2.0.2
 aiofiles==25.1.0
 supabase==2.34.3
+python-dateutil==4.0.0

@@ -33,6 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [role, setRole] = useState<AppRole | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const roleLoadedFor = useRef<string | null>(null);
+  const currentUserId = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -45,12 +46,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .eq("user_id", userId)
           .maybeSingle();
         if (error) throw error;
-        if (active) setRole(data?.role === "admin" ? "admin" : "agent");
+        if (active && currentUserId.current === userId) setRole(data?.role === "admin" ? "admin" : "agent");
       } catch (error) {
         console.error("Error fetching user role:", error);
-        if (active) setRole("agent");
+        if (active && currentUserId.current === userId) setRole("agent");
       } finally {
-        if (active) {
+        // Ignore results for a user who has since signed out / switched account.
+        if (active && currentUserId.current === userId) {
           roleLoadedFor.current = userId;
           setIsLoading(false);
         }
@@ -60,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const applySession = (next: Session | null) => {
       setSession(next);
       setUser(next?.user ?? null);
+      currentUserId.current = next?.user?.id ?? null;
       if (!next?.user) {
         roleLoadedFor.current = null;
         setRole(null);

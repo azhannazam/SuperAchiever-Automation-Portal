@@ -64,7 +64,8 @@ export default function Auth() {
   const { user, isLoading } = useAuth();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState<"login" | "signup">("login");
-  const from = (location.state as { from?: string } | null)?.from;
+  const rawFrom = (location.state as { from?: unknown } | null)?.from;
+  const from = typeof rawFrom === "string" ? rawFrom : undefined;
   // Only allow internal app paths (prevents open-redirect tricks).
   const redirectTo = from && (from.startsWith("/dashboard") || from === "/contest-memo") ? from : "/dashboard";
 
