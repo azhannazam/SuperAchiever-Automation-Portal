@@ -203,3 +203,57 @@ def test_xlsx_renamed_to_xls_still_opens(tmp_path):
 def test_status_parity_edge_cases():
     assert classify_status("\ufeff") == "pending"      # JS trims BOM
     assert classify_status("ntué") == "declined"        # JS \b is ASCII-only, so "ntu" + "é" is a word end
+
+
+# Re-verification round
+def test_status_poll_does_not_report_a_job_that_just_finished_as_failed(monkeypatch):
+    db = FakeSupabase({"upload_history": []})
+    store = history_store.HistoryStore(client=db)
+    store.start("j", "report_316", "f.xlsx", 1)
+    monkeypatch.setattr(api, "history", store)
+    monkeypatch.setattr(api, "_current_job", "j")
+    real_get = store.get
+    calls = {"n": 0}
+
+    def slow_get(job_id):
+        entry = real_get(job_id)
+        calls["n"] += 1
+        if calls["n"] == 1:  # job finishes while the first read is in flight
+            store.finish("j", 3, {})
+            api._current_job = None
+        return entry
+
+    monkeypatch.setattr(store, "get", slow_get)
+    # (called directly: the TestClient startup would mark the job interrupted first)
+    assert api.get_processing_status("j")["status"] in ("processing", "completed")  # never "failed"
+    assert api.get_processing_status("j")["status"] == "completed"
+
+
+def test_history_list_shows_final_status_kept_in_memory(monkeypatch):
+    monkeypatch.setattr(history_store.time, "sleep", lambda s: None)
+    db = FakeSupabase({"upload_history": []})
+    store = history_store.HistoryStore(client=db)
+    store.start("j", "report_316", "f.xlsx", 1)
+    monkeypatch.setattr(store, "_update", lambda job_id, changes: False)
+    store.fail("j", "boom")
+    assert store.list()[0]["status"] == "error"
+
+
+@pytest.mark.parametrize("raw,expected", [("50 - 60", 50), ("2026-01-15", 2026), ("RM- 50", -50), ("-RM 50", -50)])
+def test_negative_sign_only_when_attached(raw, expected):
+    assert parse_number(raw) == expected
+
+
+def test_zero_codes_and_timezone_dates():
+    assert norm_code(0) is None and norm_code(0.0) is None
+    assert parse_date("2026-01-15T16:30:00Z") == date(2026, 1, 16)  # 00:30 on 16 Jan in Malaysia
+
+
+def test_worker_without_result_is_a_failure(monkeypatch, tmp_path):
+    db = FakeSupabase({"upload_history": []})
+    store = history_store.HistoryStore(client=db)
+    monkeypatch.setattr(api, "history", store)
+    store.start("j", "report_316", "f.xlsx", 1)
+    assert api._import_lock.acquire(blocking=False)
+    api.run_job("j", tmp_path / "x.xlsx", lambda p, progress: None)
+    assert store.get("j")["status"] == "error"

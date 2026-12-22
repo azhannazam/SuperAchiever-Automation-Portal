@@ -117,8 +117,8 @@ async function downloadFile(filename: string) {
     a.download = filename;
     document.body.appendChild(a);
     a.click();
-    window.URL.revokeObjectURL(url);
     document.body.removeChild(a);
+    setTimeout(() => window.URL.revokeObjectURL(url), 1000); // revoking at once can cancel the download
   } catch {
     toast.error("Failed to download file");
   }

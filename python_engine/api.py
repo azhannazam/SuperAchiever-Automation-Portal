@@ -113,7 +113,9 @@ def run_job(job_id: str, path: Path, worker: Callable[..., Dict]) -> None:
             def progress(pct: int, stage: str) -> None:
                 history.progress(job_id, pct, stage)
 
-            result = worker(str(path), progress=progress) or {}
+            result = worker(str(path), progress=progress)
+            if not isinstance(result, dict):
+                raise ImportFailed("The import finished without a result.")
             history.finish(job_id, result.get("records", 0), result)
         except ImportFailed as exc:
             history.fail(job_id, str(exc))
@@ -217,13 +219,17 @@ async def import_agent_master_endpoint(background_tasks: BackgroundTasks, file: 
 
 @app.get("/api/processing-status/{job_id}")
 def get_processing_status(job_id: str):
+    running_before = _current_job  # read BEFORE the history row, so a job finishing meanwhile isn't "orphaned"
     entry = history.get(job_id)
     if not entry:
         return {"status": "not_found"}
+    if entry["status"] == "processing" and job_id != running_before:
+        entry = history.get(job_id) or entry  # it may have just finished: read once more
     status = {"processing": "processing", "success": "completed", "error": "failed"}.get(entry["status"], entry["status"])
     error = entry.get("error")
-    if status == "processing" and job_id != _current_job:
-        # Not running here any more but never marked finished (server restart, lost write).
+    if status == "processing" and job_id != running_before and job_id != _current_job:
+        # Not running in this process and never marked finished (server restart, lost write).
+        # NOTE: assumes one backend process (uvicorn with a single worker).
         status, error = "failed", error or "The import stopped unexpectedly. Check the data, then upload again."
     return {"status": status, "progress": entry.get("progress", 0), "stage": entry.get("stage"),
             "records": entry.get("records", 0), "error": error, "details": entry.get("details") or {}}

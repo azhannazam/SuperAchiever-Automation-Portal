@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 _EXCEL_EPOCH = datetime(1899, 12, 30)
@@ -25,6 +25,8 @@ def norm_code(value: Any) -> Optional[str]:
         return None
     if isinstance(value, bool):
         return None
+    if isinstance(value, (int, float)) and value == 0:
+        return None  # blank formula cells come through as 0
     if isinstance(value, float):
         if value.is_integer():
             return str(int(value))
@@ -81,8 +83,10 @@ def parse_number(value: Any) -> float:
         return 0.0
     number = float(match.group(0).replace(",", ""))
     before, after = text[:match.start()], text[match.end():]
-    # "(1,000)", "RM (200.00)", "1,234.50-", "-RM 50", "RM -50"
-    negative = ("(" in before and ")" in after) or after.strip().startswith("-") or "-" in before
+    # "(1,000)", "RM (200.00)", "1,234.50-", "-RM 50", "RM -50" -- but not "50 - 60" or "Ref-1"
+    prefix = re.sub(r"(?i)\s|RM|MYR|\$", "", before)
+    negative = (prefix.endswith("(") and after.strip().startswith(")")) or prefix in ("-", "-(") \
+        or re.fullmatch(r"-\s*", after.strip()) is not None
     return -number if negative else number
 
 
@@ -112,6 +116,14 @@ def parse_date(value: Any) -> Optional[date]:
         text = str(value).strip()
         if re.fullmatch(r"\d+(\.\d+)?", text) and len(text.split(".")[0]) == 5:
             return parse_date(float(text))  # serial number stored as text
+        # An explicit timezone ("...T16:30:00Z", "+00:00") is converted to Malaysia time first.
+        if re.search(r"\d{2}:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})$", text, re.I) and re.match(r"\d{4}-\d{2}-\d{2}", text):
+            try:
+                aware = datetime.fromisoformat(text.replace("z", "Z").replace("Z", "+00:00").replace(" ", "T", 1))
+                result = (aware.astimezone(timezone.utc) + timedelta(hours=8)).date()
+                return result if 2000 <= result.year <= 2100 else None
+            except ValueError:
+                pass
         text = _TIME_SUFFIX.sub("", text).strip()
         result = None
         for fmt in _DATE_FORMATS:

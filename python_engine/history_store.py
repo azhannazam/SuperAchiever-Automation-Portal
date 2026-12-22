@@ -150,11 +150,16 @@ class HistoryStore:
             if type:
                 q = q.eq("type", type)
             res = q.order("upload_date", desc=True).limit(limit).execute()
-            return [_to_api(r) for r in res.data or []]
+            return [self._with_final(_to_api(r)) for r in res.data or []]
         with _lock:
             rows = sorted(self._read_local(), key=lambda r: r.get("upload_date") or "", reverse=True)
         rows = [r for r in rows if (not status or r.get("status") == status) and (not type or r.get("type") == type)]
-        return [_to_api(r) for r in rows[:limit]]
+        return [self._with_final(_to_api(r)) for r in rows[:limit]]
+
+    def _with_final(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply a final status that could not be written to storage."""
+        final = self._final.get(entry.get("id"))
+        return {**entry, **_to_api({"id": entry["id"], **final})} if final else entry
 
     def mark_interrupted(self) -> None:
         """On startup: jobs still 'processing' were killed by a restart."""
