@@ -47,6 +47,8 @@ import {
 import { toast } from "sonner";
 import { format, parseISO, isValid } from "date-fns";
 import { cn } from "@/lib/utils";
+import { fetchAll } from "@/lib/fetchAll";
+import { isActiveAgent } from "@/lib/ranks";
 
 // --- Types & Interfaces ---
 
@@ -76,6 +78,43 @@ interface AgentMasterStats {
   lastUpdated: string | null;
   totalCases: number;
 }
+
+const EXCEL_FILE_RE = /\.(xlsx|xls|xlsb)$/i;
+
+// Polling gives up after this many consecutive failed requests, or this long overall.
+const MAX_POLL_ERRORS = 5;
+const MAX_POLL_MS = 15 * 60 * 1000;
+
+/**
+ * Read an error response's message without assuming it is JSON
+ * (proxies/servers often return HTML or plain text on 4xx/5xx).
+ */
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    /* body unreadable */
+  }
+  if (text) {
+    try {
+      const body: unknown = JSON.parse(text);
+      if (body && typeof body === "object") {
+        const { detail, error, message } = body as Record<string, unknown>;
+        const msg = detail ?? error ?? message;
+        if (typeof msg === "string" && msg) return msg;
+        if (msg) return JSON.stringify(msg);
+      }
+    } catch {
+      /* not JSON: use the raw text below */
+    }
+    const trimmed = text.trim().slice(0, 200);
+    if (trimmed && !trimmed.startsWith("<")) return trimmed;
+  }
+  return `${fallback} (HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""})`;
+}
+
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // Helper to safely parse dates for display
 const formatDate = (dateString: string | null): string => {
@@ -160,18 +199,24 @@ export default function Reports() {
     try {
       const isConnected = await checkApiConnection();
       
-      // Fetch profiles with status filtering
-      const { data: profilesData, error: profilesError } = await supabase
-        .from("profiles")
-        .select("status");
-      
-      if (!profilesError && profilesData) {
-        // Calculate agent stats based on status
+      // Fetch every profile's status (paged past the 1000-row cap)
+      let profilesData: { id: string; status: string | null }[] | null = null;
+      try {
+        profilesData = await fetchAll<{ id: string; status: string | null }>(() =>
+          supabase.from("profiles").select("id, status").order("id", { ascending: true }),
+        );
+      } catch (profilesError) {
+        console.error("Error fetching profiles:", profilesError);
+      }
+
+      if (profilesData) {
+        // Calculate agent stats based on status (shared active-agent rule)
+        const statusIs = (s: string | null, v: string) => (s ?? "").trim().toLowerCase() === v;
         const totalAgents = profilesData.length;
-        const activeAgents = profilesData.filter(p => p.status?.toLowerCase() === 'active').length;
-        const terminatedAgents = profilesData.filter(p => p.status?.toLowerCase() === 'terminated').length;
-        const suspendedAgents = profilesData.filter(p => p.status?.toLowerCase() === 'suspended').length;
-        
+        const activeAgents = profilesData.filter(isActiveAgent).length;
+        const terminatedAgents = profilesData.filter(p => statusIs(p.status, 'terminated')).length;
+        const suspendedAgents = profilesData.filter(p => statusIs(p.status, 'suspended')).length;
+
         setMasterStats(prev => ({
           ...prev,
           totalAgents,
@@ -223,14 +268,51 @@ export default function Reports() {
 
   // --- Poll for job status ---
   useEffect(() => {
-    let pollInterval: NodeJS.Timeout;
-    
+    let pollInterval: ReturnType<typeof setInterval> | undefined;
+
     if (currentJobId) {
+      const startedAt = Date.now();
+      let consecutiveErrors = 0;
+
+      const failJob = (message: string) => {
+        if (pollInterval) clearInterval(pollInterval);
+        setCurrentJobId(null);
+        setIsProcessing(false);
+        setIsImportingMaster(false);
+        setProcessingStage("");
+        toast.error(message);
+      };
+
+      const recordError = (message: string) => {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_POLL_ERRORS) {
+          failJob(`Lost contact with the processing server: ${message}`);
+        }
+      };
+
       pollInterval = setInterval(async () => {
+        if (Date.now() - startedAt > MAX_POLL_MS) {
+          failJob("Processing timed out after 15 minutes. Check the server and try again.");
+          return;
+        }
         try {
           const response = await fetch(`${API_BASE_URL}/api/processing-status/${currentJobId}`);
-          if (response.ok) {
+          if (!response.ok) {
+            if (response.status === 404) {
+              failJob("Processing job not found on the server (it may have restarted). Please upload again.");
+              return;
+            }
+            recordError(await readErrorMessage(response, "Status check failed"));
+            return;
+          }
+          {
+            consecutiveErrors = 0;
             const status = await response.json();
+
+            if (status.status === 'not_found') {
+              failJob("Processing job not found on the server (it may have restarted). Please upload again.");
+              return;
+            }
             
             if (status.progress !== undefined) {
               setUploadProgress(status.progress);
@@ -264,6 +346,7 @@ export default function Reports() {
           }
         } catch (err) {
           console.error('Error polling status:', err);
+          recordError(errorMessage(err));
         }
       }, 2000);
     }
@@ -291,7 +374,7 @@ export default function Reports() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.name.match(/\.(xlsx|xls|xlsb)$/)) {
+    if (!EXCEL_FILE_RE.test(file.name)) {
       toast.error("Invalid file format. Please upload a .xlsx, .xls, or .xlsb file.");
       return;
     }
@@ -310,7 +393,7 @@ export default function Reports() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.name.match(/\.(xlsx|xls|xlsb)$/)) {
+    if (!EXCEL_FILE_RE.test(file.name)) {
       toast.error("Invalid file format. Please upload a .xlsx, .xls, or .xlsb file.");
       return;
     }
@@ -337,8 +420,7 @@ export default function Reports() {
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail || 'Upload failed');
+        throw new Error(await readErrorMessage(response, 'Upload failed'));
       }
 
       const result = await response.json();
@@ -349,8 +431,8 @@ export default function Reports() {
       
       toast.info('File uploaded successfully. Processing in background.');
       
-    } catch (err: any) {
-      toast.error(`Processing failed: ${err.message}`);
+    } catch (err) {
+      toast.error(`Processing failed: ${errorMessage(err)}`);
       setIsProcessing(false);
       setCurrentJobId(null);
     }
@@ -373,8 +455,7 @@ export default function Reports() {
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail || 'Upload failed');
+        throw new Error(await readErrorMessage(response, 'Upload failed'));
       }
 
       const result = await response.json();
@@ -385,8 +466,8 @@ export default function Reports() {
       
       toast.info('Master file uploaded successfully. Importing in background.');
       
-    } catch (err: any) {
-      toast.error(`Import failed: ${err.message}`);
+    } catch (err) {
+      toast.error(`Import failed: ${errorMessage(err)}`);
       setIsImportingMaster(false);
       setCurrentJobId(null);
     }

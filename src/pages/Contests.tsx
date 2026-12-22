@@ -18,8 +18,13 @@ import {
   CalendarDays, AlertTriangle, Server, WifiOff, BookOpen,
   UsersRound, Briefcase, Building2, GraduationCap, HeartHandshake
 } from "lucide-react";
-import { format, parseISO, isAfter } from "date-fns";
 import { cn } from "@/lib/utils";
+import type { Tables } from "@/integrations/supabase/types";
+import { fetchAll } from "@/lib/fetchAll";
+import { classifyStatus, isApproved } from "@/lib/caseStatus";
+import { afycByAgent, creditedAgent, inPeriod, productionDate, totalAFYC, type CaseLike } from "@/lib/caseRules";
+import { inRange, mytMidnight, mytMonthRange, mytYearRange, parseDbDate } from "@/lib/myTime";
+import { rankCategory } from "@/lib/ranks";
 
 // ============================================================
 // 1. INTERFACES
@@ -40,14 +45,62 @@ interface Profile {
   termination_date?: string | null;
 }
 
-interface Case {
-  id: string;
-  agent_id: string;
-  premium: number;
-  created_at: string;
-  status: string;
-  product_code?: string;
+type Case = Pick<
+  Tables<"cases">,
+  "id" | "credited_agent_id" | "status" | "premium" | "submission_date_timestamp" | "enforce_date"
+> & { agent_id: string };
+
+/** One agent's row from the admin's eNAC Excel upload (contest_uploads.data). */
+interface UploadedEnacRow {
+  agent_code: string;
+  agent_name?: string;
+  rank?: string;
+  category?: string;
+  jan_to_mar_cases: number;
+  apr_to_jun_cases: number;
+  potential_ticket?: string;
+  pr13: number;
+  cypr: number;
+  cpd_hours: number;
 }
+
+interface LeaderboardEntry {
+  id: string;
+  name: string;
+  value: number;
+  designation: string;
+}
+
+type AgentData = Profile & {
+  totalAfyc: number;
+  totalCases: number;
+  category: string;
+  enacP1: number;
+  enacP2: number;
+  enacTotal: number;
+  enacTicket: "VIP" | "ORDINARY" | "NONE";
+  enacQualifies: boolean;
+  enacPending: boolean;
+  persistencyRatio: number;
+  persistencyPending: boolean;
+  lapseRatio: number;
+  cpdHours: number;
+  janAfyc: number;
+  febAfyc: number;
+  consistentReward: number;
+};
+
+// Contest windows, all in Malaysia time ([start, end) ranges).
+const CONTEST_YEAR = mytYearRange(2026);
+const ENAC_P1 = { start: mytMidnight(2026, 0, 1), end: mytMidnight(2026, 3, 1) }; // Jan 1 - Mar 31
+const ENAC_P2 = { start: mytMidnight(2026, 3, 1), end: mytMidnight(2026, 6, 1) }; // Apr 1 - Jun 30
+const ENAC_WINDOW = { start: ENAC_P1.start, end: ENAC_P2.end };
+const ROOKIE_Y1 = { start: mytMidnight(2026, 0, 1), end: mytMidnight(2026, 6, 1) }; // joined Jan 1 - Jun 30 2026
+const ROOKIE_Y2 = mytYearRange(2025); // joined during 2025
+
+/** A policy that was issued and has since lapsed / been surrendered / terminated. */
+const isLapsed = (status: string | null | undefined) =>
+  classifyStatus(status) === "other" && /lapse|surrender|terminat/i.test(status ?? "");
 
 interface ENACEntry {
   agent_code: string;
@@ -95,18 +148,18 @@ export default function Contests() {
   const [dbError, setDbError] = useState<string | null>(null);
   
   // State for all contest data
-  const [agentData, setAgentData] = useState<any>(null);
+  const [agentData, setAgentData] = useState<AgentData | null>(null);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [allCases, setAllCases] = useState<Case[]>([]);
   
   // eNAC specific
   const [enacLeaderboard, setEnacLeaderboard] = useState<ENACEntry[]>([]);
-  const [uploadedEnacData, setUploadedEnacData] = useState<Map<string, any>>(new Map());
+  const [uploadedEnacData, setUploadedEnacData] = useState<Map<string, UploadedEnacRow>>(new Map());
   const [lastUploadDate, setLastUploadDate] = useState<string | null>(null);
   
   // Other leaderboards
-  const [afycLeaderboard, setAfycLeaderboard] = useState<any[]>([]);
-  const [growBigLeaderboard, setGrowBigLeaderboard] = useState<any[]>([]);
+  const [afycLeaderboard, setAfycLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [growBigLeaderboard, setGrowBigLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   
 
@@ -125,21 +178,21 @@ export default function Contests() {
     return { value: 90, pending: true };
   };
 
-  const calculateLapseRatio = (agentCode: string, cases: Case[]): number => {
-    const agentCases = cases.filter(c => c.agent_id === agentCode);
-    if (agentCases.length === 0) return 0;
-    const lapsedCases = agentCases.filter(c => c.status === 'LAPSED' || c.status === 'TERMINATED');
-    return (lapsedCases.length / agentCases.length) * 100;
+  /**
+   * Lapse ratio over ALL of an agent's credited cases: lapsed policies as a
+   * share of policies that were ever issued (still inforce + lapsed).
+   */
+  const calculateLapseRatio = (agentCases: Case[]): number => {
+    const lapsed = agentCases.filter(c => isLapsed(c.status)).length;
+    const issued = agentCases.filter(c => isApproved(c.status)).length + lapsed;
+    if (issued === 0) return 0;
+    return (lapsed / issued) * 100;
   };
 
-  const getRookieCategory = (joinDate: Date): string => {
-    const year1Start = new Date(2026, 0, 1);
-    const year1End = new Date(2026, 5, 30);
-    const year2Start = new Date(2025, 0, 1);
-    const year2End = new Date(2025, 11, 31);
-    
-    if (isAfter(joinDate, year1Start) && !isAfter(joinDate, year1End)) return "ROOKIE Y1";
-    if (isAfter(joinDate, year2Start) && !isAfter(joinDate, year2End)) return "ROOKIE Y2";
+  /** Rookie category by join date (MYT, inclusive of Jan 1). Missing date = EXISTING. */
+  const getRookieCategory = (joinDate: Date | null): string => {
+    if (inRange(joinDate, ROOKIE_Y1)) return "ROOKIE Y1";
+    if (inRange(joinDate, ROOKIE_Y2)) return "ROOKIE Y2";
     return "EXISTING";
   };
 
@@ -162,8 +215,8 @@ export default function Contests() {
   const checkENACQualification = (ticket: string, profile: Profile, lapseRatio: number, useUploadedData: boolean = false): { qualifies: boolean; pending: boolean } => {
     if (ticket === "NONE") return { qualifies: false, pending: false };
     
-    const requiredRatio = profile.rank?.toUpperCase().includes("GROUP AGENCY DIRECTOR") ? 80 :
-                         profile.rank?.toUpperCase().includes("AGENCY DIRECTOR") ? 85 : 90;
+    const rankCat = rankCategory(profile.rank);
+    const requiredRatio = rankCat === "GAD" ? 80 : rankCat === "AD" ? 85 : 90;
     const persistency = getPersistencyRatio(profile, useUploadedData);
     
     const cpdOk = (profile.cpd_hours || 0) >= 15;
@@ -201,10 +254,10 @@ export default function Contests() {
       
       if (data && data.length > 0) {
         setLastUploadDate(data[0].uploaded_at);
-        const dataMap = new Map();
+        const dataMap = new Map<string, UploadedEnacRow>();
         if (Array.isArray(data[0].data)) {
-          data[0].data.forEach((item: any) => {
-            dataMap.set(item.agent_code, item);
+          (data[0].data as unknown as UploadedEnacRow[]).forEach((item) => {
+            if (item?.agent_code) dataMap.set(String(item.agent_code).trim(), item);
           });
         }
         setUploadedEnacData(dataMap);
@@ -227,26 +280,28 @@ export default function Contests() {
       const worksheet = workbook.Sheets[sheetName];
       const jsonData = XLSX.utils.sheet_to_json(worksheet);
       
-      let transformedData = [];
+      let transformedData: UploadedEnacRow[] = [];
       if (contestId === 'enac') {
-        transformedData = jsonData.map((row: any) => ({
-          agent_code: row.AGENT_CODE || row.agent_code,
-          agent_name: row.AGENT_NAME || row.agent_name,
-          rank: row.Agent_Remarks || row.rank,
-          category: row.AGENT_CATEGORY || row.category,
-          jan_to_mar_cases: row['Jan to Mac'] || row.jan_to_mar_cases || 0,
-          apr_to_jun_cases: row['Apr to Jun'] || row.apr_to_jun_cases || 0,
-          potential_ticket: row.Potential_Ticket || row.potential_ticket,
-          pr13: row.PR13 || row.pr13 || 0,
-          cypr: row.CYPR || row.cypr || 0,
-          cpd_hours: row.CPD || row.cpd_hours || 0
+        const str = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : String(v).trim());
+        const num = (v: unknown) => Number(v) || 0;
+        transformedData = (jsonData as Record<string, unknown>[]).map((row) => ({
+          agent_code: str(row.AGENT_CODE ?? row.agent_code) ?? "",
+          agent_name: str(row.AGENT_NAME ?? row.agent_name),
+          rank: str(row.Agent_Remarks ?? row.rank),
+          category: str(row.AGENT_CATEGORY ?? row.category),
+          jan_to_mar_cases: num(row['Jan to Mac'] ?? row.jan_to_mar_cases),
+          apr_to_jun_cases: num(row['Apr to Jun'] ?? row.apr_to_jun_cases),
+          potential_ticket: str(row.Potential_Ticket ?? row.potential_ticket),
+          pr13: num(row.PR13 ?? row.pr13),
+          cypr: num(row.CYPR ?? row.cypr),
+          cpd_hours: num(row.CPD ?? row.cpd_hours)
         }));
       }
       
       try {
         const { error } = await supabase.from('contest_uploads').insert({
           contest_id: contestId,
-          data: transformedData,
+          data: transformedData as unknown as Tables<"contest_uploads">["data"],
           file_name: file.name,
           uploaded_by: user?.id
         });
@@ -256,9 +311,9 @@ export default function Contests() {
         console.warn('Could not save to database, but data is still processed:', dbErr);
       }
       
-      const dataMap = new Map();
-      transformedData.forEach((item: any) => {
-        dataMap.set(item.agent_code, item);
+      const dataMap = new Map<string, UploadedEnacRow>();
+      transformedData.forEach((item) => {
+        if (item.agent_code) dataMap.set(String(item.agent_code).trim(), item);
       });
       setUploadedEnacData(dataMap);
       setLastUploadDate(new Date().toISOString());
@@ -285,69 +340,73 @@ export default function Contests() {
       setDbError(null);
       
       const { data: profile } = await supabase.from("profiles").select("*").eq("id", user?.id).maybeSingle();
-      const effectiveProfile = profile || { 
+      // TODO(Phase 4): remove the fake ADMIN profile used when the user has no agent profile.
+      const effectiveProfile: Profile = profile || {  
         id: user?.id, agent_code: "ADMIN", full_name: "Admin", rank: "GAD", 
         join_date: "2020-01-01", cypr: 90, cpd_hours: 30 
       };
       
-      const { data: profilesData } = await supabase.from("profiles").select("*");
-      if (!profilesData) {
+      let profilesData: Profile[];
+      try {
+        profilesData = await fetchAll<Profile>(() =>
+          supabase.from("profiles").select("*").order("id", { ascending: true }),
+        );
+      } catch (profilesError) {
+        console.error("Error fetching profiles:", profilesError);
         setDbError("Unable to load profiles data");
-        setLoading(false);
         return;
       }
       setAllProfiles(profilesData);
-      
-      let allCasesData: Case[] = [];
-      let page = 0, pageSize = 1000, hasMore = true;
-      while (hasMore) {
-        const { data, error } = await supabase
+
+      const rawCases = await fetchAll<Omit<Case, "agent_id"> & { agent_id: string | null }>(() =>
+        supabase
           .from("cases")
-          .select("*")
-          .range(page * pageSize, (page + 1) * pageSize - 1);
-        
-        if (error) {
-          console.warn("Error fetching cases:", error);
-          break;
-        }
-        
-        if (data && data.length > 0) { 
-          allCasesData = [...allCasesData, ...data]; 
-          page++; 
-        }
-        if (!data || data.length < pageSize) hasMore = false;
-      }
+          .select("id, agent_id, credited_agent_id, status, premium, submission_date_timestamp, enforce_date")
+          .order("id", { ascending: true }),
+      );
+      const allCasesData: Case[] = rawCases.map((c) => ({ ...c, agent_id: c.agent_id ?? "" }));
       setAllCases(allCasesData);
-      
-      const allActiveCases = allCasesData.filter(c => c.status === 'ACTIVE');
-      const enacCases = allActiveCases.filter(c => {
-        const createdAt = parseISO(c.created_at);
-        return createdAt >= new Date(2026, 0, 1) && createdAt <= new Date(2026, 5, 30);
+
+      // Every case grouped by the agent who holds credit for it (after transfers).
+      const casesByAgent = new Map<string, Case[]>();
+      allCasesData.forEach(c => {
+        const code = creditedAgent(c);
+        if (!code) return;
+        const list = casesByAgent.get(code);
+        if (list) list.push(c);
+        else casesByAgent.set(code, [c]);
       });
-      
+
+      // eNAC counts inforce (approved) cases dated Jan 1 - Jun 30 2026 (MYT).
+      const enacCases = allCasesData.filter(c => isApproved(c.status) && inPeriod(c, ENAC_WINDOW));
+
       const enacStatsMap = new Map<string, { p1: number; p2: number }>();
       enacCases.forEach(c => {
-        const m = format(parseISO(c.created_at), 'MM');
-        if (!enacStatsMap.has(c.agent_id)) {
-          enacStatsMap.set(c.agent_id, { p1: 0, p2: 0 });
+        const code = creditedAgent(c);
+        if (!code) return;
+        if (!enacStatsMap.has(code)) {
+          enacStatsMap.set(code, { p1: 0, p2: 0 });
         }
-        const stats = enacStatsMap.get(c.agent_id)!;
-        if (['01','02','03'].includes(m)) stats.p1++;
-        if (['04','05','06'].includes(m)) stats.p2++;
+        const stats = enacStatsMap.get(code)!;
+        const date = productionDate(c);
+        if (inRange(date, ENAC_P1)) stats.p1++;
+        else if (inRange(date, ENAC_P2)) stats.p2++;
       });
-      
+
+      // Contest AFYC (shared rule: approved + pending incl. postponed), 2026 production only.
+      const contestYearCases: CaseLike[] = allCasesData.filter(c => inPeriod(c, CONTEST_YEAR));
       const afycMap: Record<string, number> = {};
-      allActiveCases.forEach(c => {
-        afycMap[c.agent_id] = (afycMap[c.agent_id] || 0) + Number(c.premium);
+      afycByAgent(contestYearCases).forEach((v, code) => {
+        afycMap[code] = v.afyc;
       });
       
       // Build eNAC leaderboard
       const enacList: ENACEntry[] = profilesData.map(p => {
         const stats = enacStatsMap.get(p.agent_code) || { p1: 0, p2: 0 };
-        const joinDate = parseISO(p.join_date);
+        const joinDate = parseDbDate(p.join_date);
         const category = getRookieCategory(joinDate);
         const ticket = calculateENACTicket(stats.p1, stats.p2, category);
-        const lapseRatio = calculateLapseRatio(p.agent_code, allActiveCases);
+        const lapseRatio = calculateLapseRatio(casesByAgent.get(p.agent_code?.trim()) ?? []);
         const uploaded = uploadedEnacData.get(p.agent_code);
         
         // PR13 / CYPR / CPD only exist in the admin's contest upload (not in profiles).
@@ -377,27 +436,29 @@ export default function Contests() {
       
       setEnacLeaderboard(enacList);
       
-      const afycList = Object.entries(afycMap).map(([id, val]) => {
+      const afycList: LeaderboardEntry[] = Object.entries(afycMap).map(([id, val]) => {
         const p = profilesData.find(p => p.agent_code === id);
         return { id, name: p?.full_name || id, value: val, designation: p?.rank || "Agent" };
       }).sort((a, b) => b.value - a.value);
       setAfycLeaderboard(afycList);
       
-      const growBigList = profilesData.filter(p => {
-        const rank = p.rank?.toUpperCase() || "";
-        return rank.includes("DIRECTOR");
+      const growBigList: LeaderboardEntry[] = profilesData.filter(p => {
+        const cat = rankCategory(p.rank);
+        return cat === "GAD" || cat === "AD";
       }).map(p => {
         const afyc = afycMap[p.agent_code] || 0;
         return { id: p.agent_code, name: p.full_name, value: afyc, designation: p.rank };
       }).sort((a, b) => b.value - a.value);
       setGrowBigLeaderboard(growBigList);
       
-      const myCases = enacCases.filter(c => c.agent_id === effectiveProfile.agent_code);
-      const myENACStats = enacStatsMap.get(effectiveProfile.agent_code) || { p1: 0, p2: 0 };
-      const myJoinDate = parseISO(effectiveProfile.join_date);
+      const myCode = effectiveProfile.agent_code?.trim() ?? "";
+      const myAllCases = casesByAgent.get(myCode) ?? [];
+      const myCases = enacCases.filter(c => creditedAgent(c) === myCode);
+      const myENACStats = enacStatsMap.get(myCode) || { p1: 0, p2: 0 };
+      const myJoinDate = parseDbDate(effectiveProfile.join_date);
       const myCategory = getRookieCategory(myJoinDate);
       const myTicket = calculateENACTicket(myENACStats.p1, myENACStats.p2, myCategory);
-      const myLapseRatio = calculateLapseRatio(effectiveProfile.agent_code, allActiveCases);
+      const myLapseRatio = calculateLapseRatio(myAllCases);
       const myUploaded = uploadedEnacData.get(effectiveProfile.agent_code);
       const myCpd = myUploaded?.cpd_hours || ("cpd_hours" in effectiveProfile ? effectiveProfile.cpd_hours : 0) || 0;
       const myQualification = checkENACQualification(myTicket, { ...effectiveProfile, cpd_hours: myCpd }, myLapseRatio, true);
@@ -417,8 +478,8 @@ export default function Contests() {
         persistencyPending: getPersistencyRatio(effectiveProfile, true).pending,
         lapseRatio: myLapseRatio,
         cpdHours: myCpd,
-        janAfyc: myCases.filter(c => format(parseISO(c.created_at), 'MM') === '01').reduce((s, c) => s + Number(c.premium), 0),
-        febAfyc: myCases.filter(c => format(parseISO(c.created_at), 'MM') === '02').reduce((s, c) => s + Number(c.premium), 0),
+        janAfyc: totalAFYC(myAllCases.filter(c => inPeriod(c, mytMonthRange(2026, 0)))),
+        febAfyc: totalAFYC(myAllCases.filter(c => inPeriod(c, mytMonthRange(2026, 1)))),
         consistentReward: 0 // Placeholder for consistent club bonus
       });
       
@@ -438,7 +499,21 @@ export default function Contests() {
     setIsDialogOpen(true);
   };
 
-  if (loading || !agentData) return <ContestSkeleton />;
+  if (loading || (!agentData && !dbError)) return <ContestSkeleton />;
+  if (!agentData) {
+    return (
+      <DashboardLayout>
+        <div className="p-6 max-w-[1400px] mx-auto">
+          <Card className="border border-rose-100 bg-rose-50 rounded-2xl">
+            <CardContent className="p-8 text-center space-y-4">
+              <p className="font-bold text-rose-700">{dbError}</p>
+              <Button variant="outline" onClick={() => fetchAllData()}>Try again</Button>
+            </CardContent>
+          </Card>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   // Contest cards configuration
   const contestCards = [

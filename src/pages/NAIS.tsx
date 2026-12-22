@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useCallback, useEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,15 +11,35 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { format, parseISO, isAfter, differenceInMonths, startOfMonth } from "date-fns";
+import type { Tables } from "@/integrations/supabase/types";
+import { fetchAll } from "@/lib/fetchAll";
+import { afycByAgent } from "@/lib/caseRules";
+import { isActiveAgent } from "@/lib/ranks";
 
 // --- 1. TYPESCRIPT INTERFACES ---
-interface Profile {
-  id: string;
-  agent_code: string;
-  full_name: string;
-  rank: string;
+type Profile = Pick<Tables<"profiles">, "id" | "agent_code" | "full_name" | "rank" | "status">;
+type CaseRow = Pick<
+  Tables<"cases">,
+  "id" | "agent_id" | "credited_agent_id" | "status" | "premium" | "submission_date_timestamp" | "enforce_date"
+>;
+
+interface Contestant {
+  name: string;
+  agentCode: string;
+  designation: string;
+  afyc: number;
 }
+
+type Segment = "Super Elite 1" | "Super Elite 2" | "Super Elite 3" | "Super Elite 4";
+const SEGMENTS: Segment[] = ["Super Elite 1", "Super Elite 2", "Super Elite 3", "Super Elite 4"];
+
+/** Tier boundaries: [15000, inf), [10000, 15000), [5000, 10000), [0, 5000). */
+const segmentFor = (afyc: number): Segment => {
+  if (afyc >= 15000) return "Super Elite 1";
+  if (afyc >= 10000) return "Super Elite 2";
+  if (afyc >= 5000) return "Super Elite 3";
+  return "Super Elite 4";
+};
 
 // --- 2. SKELETON COMPONENT ---
 function NAISSkeleton() {
@@ -53,57 +73,70 @@ function NAISSkeleton() {
 export default function NAIS() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
-  const [contestants, setContestants] = useState<any[]>([]);
+  const [contestants, setContestants] = useState<Contestant[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [visibleCount, setVisibleCount] = useState(20);
-  const [activeSegment, setActiveSegment] = useState("Super Elite 1");
+  const [activeSegment, setActiveSegment] = useState<Segment>("Super Elite 1");
   const [currentAgentCode, setCurrentAgentCode] = useState<string | null>(null);
   
   const myRowRef = useRef<HTMLTableRowElement>(null);
 
-  useEffect(() => { fetchNAISData(); }, [user]);
-
-  const fetchNAISData = async () => {
+  const fetchNAISData = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       if (user) {
-        const { data: myProfile } = await supabase.from("profiles").select("agent_code").eq("id", user.id).maybeSingle();
+        const { data: myProfile, error: myError } = await supabase.from("profiles").select("agent_code").eq("id", user.id).maybeSingle();
+        if (myError) throw myError;
         if (myProfile) setCurrentAgentCode(myProfile.agent_code);
       }
-      const { data: profiles } = await supabase.from("profiles").select("*") as { data: Profile[] | null };
-      const { data: cases } = await (supabase.from("cases") as any).select("*");
-      if (!profiles || !cases) return;
+      const [profiles, cases] = await Promise.all([
+        fetchAll<Profile>(() =>
+          supabase.from("profiles").select("id, agent_code, full_name, rank, status").order("id", { ascending: true }),
+        ),
+        fetchAll<CaseRow>(() =>
+          supabase
+            .from("cases")
+            .select("id, agent_id, credited_agent_id, status, premium, submission_date_timestamp, enforce_date")
+            .order("id", { ascending: true }),
+        ),
+      ]);
 
-      const totals = cases.reduce((acc: any, curr: any) => {
-        acc[curr.agent_id] = (acc[curr.agent_id] || 0) + Number(curr.premium || 0);
-        return acc;
-      }, {});
+      // Shared rule: AFYC = approved + pending (incl. postponed), credited agent gets it.
+      const totals = afycByAgent(cases.map((c) => ({ ...c, agent_id: c.agent_id ?? "" })));
 
-      const ranked = profiles.map((p) => ({
-        name: p.full_name,
-        agentCode: p.agent_code,
-        designation: p.rank || "PP", 
-        afyc: totals[p.agent_code] || 0,
-      })).sort((a, b) => b.afyc - a.afyc);
+      const ranked: Contestant[] = profiles
+        .filter((p) => isActiveAgent(p) && !!p.agent_code)
+        .map((p) => ({
+          name: p.full_name ?? "",
+          agentCode: p.agent_code,
+          designation: p.rank?.trim() || "PP",
+          afyc: totals.get(p.agent_code.trim())?.afyc ?? 0,
+        }))
+        .sort((a, b) => b.afyc - a.afyc);
 
       setContestants(ranked);
-    } catch (error) { console.error("NAIS Fetch Error:", error); } finally { setLoading(false); }
-  };
+    } catch (error) {
+      console.error("NAIS Fetch Error:", error);
+      setLoadError(error instanceof Error ? error.message : "Could not load NAIS data");
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
 
-  const filteredBySegment = useMemo(() => { 
-    return contestants.filter(agent => { 
-      if (activeSegment === "Super Elite 1") return agent.afyc >= 15000; 
-      if (activeSegment === "Super Elite 2") return agent.afyc >= 10000 && agent.afyc < 14999; 
-      if (activeSegment === "Super Elite 3") return agent.afyc >= 5000 && agent.afyc < 9999; 
-      if (activeSegment === "Super Elite 4") return agent.afyc < 5000; 
-      return true; 
-    }); 
-  }, [contestants, activeSegment]);
+  useEffect(() => { fetchNAISData(); }, [fetchNAISData]);
+
+  const filteredBySegment = useMemo(
+    () => contestants.filter((agent) => segmentFor(agent.afyc) === activeSegment),
+    [contestants, activeSegment],
+  );
 
   const finalParticipants = useMemo(() => {
-    return filteredBySegment.filter(c => 
-      c.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      c.agentCode.toLowerCase().includes(searchTerm.toLowerCase())
+    const term = searchTerm.toLowerCase();
+    return filteredBySegment.filter(c =>
+      (c.name ?? "").toLowerCase().includes(term) ||
+      (c.agentCode ?? "").toLowerCase().includes(term)
     );
   }, [filteredBySegment, searchTerm]);
 
@@ -114,23 +147,20 @@ export default function NAIS() {
     const me = contestants.find(c => c.agentCode === currentAgentCode);
     if (!me) return;
 
-    // 1. Determine target segment
-    let targetSegment = "";
-    if (me.afyc >= 15000) targetSegment = "Super Elite 1";
-    else if (me.afyc >= 10000) targetSegment = "Super Elite 2";
-    else if (me.afyc >= 5000) targetSegment = "Super Elite 3";
-    else targetSegment = "Super Elite 4";
+    // 1. Determine target segment and my position in it (computed from the
+    //    full list, not the currently displayed segment, which may be stale).
+    const targetSegment = segmentFor(me.afyc);
+    const myIdx = contestants
+      .filter((c) => segmentFor(c.afyc) === targetSegment)
+      .findIndex((c) => c.agentCode === currentAgentCode);
+    if (myIdx === -1) return;
 
     setActiveSegment(targetSegment);
     setSearchTerm("");
+    setVisibleCount((v) => Math.max(v, myIdx + 1));
 
-    // 2. Wait for memo to update, then find index and scroll
+    // 2. Wait for the table to re-render, then scroll
     setTimeout(() => {
-      const myIdx = filteredBySegment.findIndex(c => c.agentCode === currentAgentCode);
-      if (myIdx === -1) return;
-
-      if (myIdx >= visibleCount) setVisibleCount(myIdx + 1);
-
       requestAnimationFrame(() => {
         if (myRowRef.current) {
           myRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -143,6 +173,16 @@ export default function NAIS() {
     <DashboardLayout>
       {loading ? (
         <NAISSkeleton />
+      ) : loadError ? (
+        <div className="p-6 max-w-[1600px] mx-auto">
+          <Card className="border border-rose-100 bg-rose-50 rounded-3xl">
+            <CardContent className="p-8 text-center space-y-4">
+              <p className="font-bold text-rose-700">Could not load NAIS standings.</p>
+              <p className="text-sm text-rose-600">{loadError}</p>
+              <Button variant="outline" onClick={() => fetchNAISData()}>Try again</Button>
+            </CardContent>
+          </Card>
+        </div>
       ) : (
         <div className="p-6 space-y-6 max-w-[1600px] mx-auto transition-opacity duration-500">
           <div className="flex justify-between items-end">
@@ -165,6 +205,7 @@ export default function NAIS() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <StatBox title="Total Participants" value={contestants.length} icon={<Users className="text-blue-500" />} subtitle="Registered Agents" />
+            {/* TODO(Phase 4): placeholder - "New This Week" and "Eliminated" are hard-coded, not real data */}
             <StatBox title="New This Week" value={80} icon={<UserPlus className="text-emerald-500" />} subtitle="+8% from last week" trend="up" />
             <StatBox title="Eliminated" value={20} icon={<UserMinus className="text-rose-500" />} subtitle="Did not meet pre-req" trend="down" />
           </div>
@@ -191,7 +232,7 @@ export default function NAIS() {
           </Card>
 
           <div className="flex flex-wrap gap-2 p-2 bg-[#F8FAFC] rounded-full w-fit border border-slate-200/60 shadow-sm mx-auto">
-            {["Super Elite 1", "Super Elite 2", "Super Elite 3", "Super Elite 4"].map((seg) => (
+            {SEGMENTS.map((seg) => (
               <Button
                 key={seg}
                 variant="ghost"
@@ -270,7 +311,15 @@ export default function NAIS() {
 }
 
 // --- SUB-COMPONENTS ---
-function StatBox({ title, value, icon, subtitle, trend }: any) {
+interface StatBoxProps {
+  title: string;
+  value: number;
+  icon: ReactNode;
+  subtitle: string;
+  trend?: "up" | "down";
+}
+
+function StatBox({ title, value, icon, subtitle, trend }: StatBoxProps) {
   return (
     <Card className="border-none shadow-md bg-white rounded-3xl overflow-hidden group hover:shadow-lg transition-all border border-slate-100">
       <CardContent className="p-6">

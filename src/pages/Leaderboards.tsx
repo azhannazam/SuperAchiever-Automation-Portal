@@ -1,5 +1,4 @@
-import { API_BASE_URL } from "@/lib/api";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
@@ -20,6 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { 
   Trophy, 
   Medal, 
@@ -38,7 +38,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, subMonths, subDays } from "date-fns";
+import { format } from "date-fns";
 import {
   LineChart,
   Line,
@@ -51,23 +51,19 @@ import {
 } from 'recharts';
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
+import { isAFYCEligible } from "@/lib/caseStatus";
+import { afycByAgent, creditedAgent, inPeriod, premiumOf, totalAFYC } from "@/lib/caseRules";
+import { mytMidnight, mytMonthRange, mytParts, mytToday, mytYearRange } from "@/lib/myTime";
+import { isActiveAgent, normalizeName, rankCategory } from "@/lib/ranks";
+import { fetchAll } from "@/lib/fetchAll";
 
 // --- TYPES & INTERFACES ---
-interface Profile {
-  agent_code: string;
-  full_name: string;
-  rank: string | null;
-  email: string | null;
-  introducer_name: string | null;
-  leader_name: string | null;
-  status?: string | null;
-}
-
-interface CaseWithDate {
-  premium: number;
-  submission_date_timestamp: string;
-  agent_id: string;
-}
+type Profile = Database["public"]["Tables"]["profiles"]["Row"];
+type CaseRow = Pick<
+  Database["public"]["Tables"]["cases"]["Row"],
+  "id" | "premium" | "status" | "agent_id" | "credited_agent_id" | "submission_date_timestamp" | "enforce_date"
+>;
+type TimeFilter = "day" | "month" | "year";
 
 interface LeaderboardEntry {
   rank: number;
@@ -121,6 +117,8 @@ const rankCategories = [
   { id: "Agt", label: "Agent", description: "Insurance Agent" },
 ];
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 function getRankIcon(rank: number) {
   switch (rank) {
     case 1: return <Crown className="h-5 w-5 text-yellow-500" />;
@@ -138,103 +136,246 @@ const formatAFYC = (value: number): string => {
   });
 };
 
-// Helper function to check if status is approved/inforce
-const isApprovedStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('inforce') || 
-         statusLower.includes('approved') || 
-         statusLower.includes('issued');
-};
+const byPremium = <T extends { premium: number }>(a: T, b: T) => b.premium - a.premium;
+const withRanks = (list: LeaderboardEntry[]) => [...list].sort(byPremium).map((item, index) => ({ ...item, rank: index + 1 }));
 
-// Helper function to check if status is pending (includes postponed)
-const isPendingStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('pending') || 
-         statusLower.includes('underwriting') || 
-         statusLower.includes('counter') || 
-         statusLower.includes('payment') ||
-         statusLower.includes('postponed') ||
-         statusLower === 'entered';
-};
+/**
+ * Builds every leaderboard number from one profiles + cases snapshot, so all
+ * tabs (and the group total) agree. Production = AFYC-eligible cases credited
+ * via credited_agent_id (fallback agent_id). All-time, as before.
+ */
+function buildLeaderboards(profiles: Profile[], cases: CaseRow[], currentUserCode: string) {
+  const codeOf = (p: Profile) => (p.agent_code ?? "").trim();
+  const profileCodes = new Set(profiles.map(codeOf));
+  const stats = afycByAgent(cases);
 
-// Helper function to check if status is active (approved or pending)
-const isActiveStatus = (status: string): boolean => {
-  return isApprovedStatus(status) || isPendingStatus(status);
-};
+  let orphanedCases = 0;
+  let orphanedPremium = 0;
+  let totalGroupCases = 0;
+  for (const c of cases) {
+    if (!isAFYCEligible(c.status)) continue;
+    totalGroupCases += 1;
+    if (!profileCodes.has(creditedAgent(c))) {
+      orphanedCases += 1;
+      orphanedPremium += premiumOf(c);
+    }
+  }
+
+  const entries: LeaderboardEntry[] = profiles.map((p) => {
+    const s = stats.get(codeOf(p)) ?? { afyc: 0, cases: 0 };
+    return {
+      rank: 0,
+      name: p.full_name || "Unknown",
+      agentCode: p.agent_code || "",
+      cases: s.cases,
+      premium: s.afyc,
+      rank_title: p.rank || "Agent",
+      isCurrentUser: !!currentUserCode && codeOf(p) === currentUserCode.trim(),
+      leader_name: p.leader_name,
+      introducer_name: p.introducer_name,
+    };
+  });
+
+  // --- Hierarchy: each person has ONE parent (leader first, else introducer),
+  // matched by agent code or normalised name, so nobody is counted twice. ---
+  const nameToCode = new Map<string, string>();
+  profiles.forEach((p) => {
+    const n = normalizeName(p.full_name);
+    if (n && !nameToCode.has(n)) nameToCode.set(n, codeOf(p));
+  });
+  const resolve = (ref: string | null | undefined): string | null => {
+    const t = (ref ?? "").trim();
+    if (!t) return null;
+    if (profileCodes.has(t)) return t;
+    return nameToCode.get(normalizeName(t)) ?? null;
+  };
+  const childrenOf = new Map<string, Profile[]>();
+  profiles.forEach((p) => {
+    const parent = resolve(p.leader_name) ?? resolve(p.introducer_name);
+    if (!parent || parent === codeOf(p)) return;
+    childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), p]);
+  });
+
+  const entryByCode = new Map(entries.map((e) => [e.agentCode.trim(), e]));
+  const recruitedBy = (p: Profile) => p.introducer_name || p.leader_name;
+  const toAgentEntry = (p: Profile): AgentEntry => {
+    const e = entryByCode.get(codeOf(p))!;
+    return { name: e.name, agentCode: e.agentCode, premium: e.premium, cases: e.cases, rank: e.rank_title, recruited_by: recruitedBy(p) };
+  };
+  const childrenIn = (code: string, cat: ReturnType<typeof rankCategory>) =>
+    (childrenOf.get(code) ?? []).filter((c) => rankCategory(c.rank) === cat);
+
+  // Individual rankings list ACTIVE people only (same rule as Live Rankings);
+  // team totals below still include production by members who have since left.
+  const activeIdx = new Set(profiles.map((p, i) => (isActiveAgent(p) ? i : -1)).filter((i) => i >= 0));
+  const agmProfiles = profiles.filter((p) => rankCategory(p.rank) === "AGM" && isActiveAgent(p));
+  const adProfiles = profiles.filter((p) => rankCategory(p.rank) === "AD" && isActiveAgent(p));
+
+  const agmProductionList: AGMEntry[] = agmProfiles
+    .map((p) => {
+      const own = entryByCode.get(codeOf(p))!;
+      const agents = childrenIn(codeOf(p), "AGENT").map(toAgentEntry);
+      return {
+        name: own.name,
+        agentCode: own.agentCode,
+        premium: own.premium + agents.reduce((s, a) => s + a.premium, 0),
+        cases: own.cases + agents.reduce((s, a) => s + a.cases, 0),
+        agents,
+        recruited_by: recruitedBy(p),
+      };
+    })
+    .sort(byPremium);
+
+  const adProduction: ADProduction[] = adProfiles
+    .map((p) => {
+      const own = entryByCode.get(codeOf(p))!;
+      // AGM entries here carry the AGM's OWN production; their agents are listed separately.
+      const agms: AGMEntry[] = childrenIn(codeOf(p), "AGM").map((agm) => {
+        const a = toAgentEntry(agm);
+        return { name: a.name, agentCode: a.agentCode, premium: a.premium, cases: a.cases, agents: childrenIn(codeOf(agm), "AGENT").map(toAgentEntry), recruited_by: a.recruited_by };
+      });
+      const agents = childrenIn(codeOf(p), "AGENT").map(toAgentEntry);
+      const agmsTotal = agms.reduce((sum, agm) => sum + agm.premium + agm.agents.reduce((s, a) => s + a.premium, 0), 0);
+      const agmsCases = agms.reduce((sum, agm) => sum + agm.cases + agm.agents.reduce((s, a) => s + a.cases, 0), 0);
+      return {
+        adName: own.name,
+        adCode: own.agentCode,
+        totalPremium: own.premium + agents.reduce((s, a) => s + a.premium, 0) + agmsTotal,
+        totalCases: own.cases + agents.reduce((s, a) => s + a.cases, 0) + agmsCases,
+        agms,
+        agents,
+        recruited_by: recruitedBy(p),
+      };
+    })
+    .sort((a, b) => b.totalPremium - a.totalPremium);
+
+  const leaderboardData: Record<string, LeaderboardEntry[]> = {
+    GAD: withRanks(entries.filter((_e, i) => activeIdx.has(i))),
+    // AD tab shows each AD with their whole hierarchy's production.
+    AD: adProduction.map((ad, index) => ({
+      rank: index + 1,
+      name: ad.adName,
+      agentCode: ad.adCode,
+      cases: ad.totalCases,
+      premium: ad.totalPremium,
+      rank_title: "AD",
+      isCurrentUser: !!currentUserCode && currentUserCode.trim() === ad.adCode.trim(),
+    })),
+    AGM: withRanks(entries.filter((_e, i) => activeIdx.has(i) && rankCategory(profiles[i].rank) === "AGM")),
+    Agt: withRanks(entries.filter((_e, i) => activeIdx.has(i) && rankCategory(profiles[i].rank) === "AGENT")),
+  };
+
+  return {
+    leaderboardData,
+    adProduction,
+    agmProductionList,
+    totalGroupProduction: totalAFYC(cases),
+    totalGroupCases,
+    orphanedCases,
+    orphanedPremium,
+    dbStats: {
+      total: cases.length,
+      withPremium: cases.filter((c) => premiumOf(c) > 0).length,
+      withoutPremium: cases.filter((c) => premiumOf(c) <= 0).length,
+    },
+    activeMembersCount: profiles.filter(isActiveAgent).length,
+  };
+}
+
+/** AFYC trend in Malaysia time: last 7 days, last 6 months or last 3 years. */
+function buildProductionTrend(cases: CaseRow[], timeFilter: TimeFilter): ProductionData[] {
+  const eligible = cases.filter((c) => isAFYCEligible(c.status));
+  const today = mytToday();
+  const buckets: { period: string; range: { start: Date; end: Date } }[] = [];
+
+  if (timeFilter === "month") {
+    for (let i = 5; i >= 0; i--) {
+      const range = mytMonthRange(today.year, today.month - i);
+      const p = mytParts(range.start);
+      buckets.push({ period: `${MONTHS[p.month]} ${p.year}`, range });
+    }
+  } else if (timeFilter === "day") {
+    for (let i = 6; i >= 0; i--) {
+      const range = { start: mytMidnight(today.year, today.month, today.day - i), end: mytMidnight(today.year, today.month, today.day - i + 1) };
+      const p = mytParts(range.start);
+      buckets.push({ period: `${String(p.day).padStart(2, "0")} ${MONTHS[p.month]}`, range });
+    }
+  } else {
+    for (let i = 2; i >= 0; i--) {
+      const year = today.year - i;
+      buckets.push({ period: year.toString(), range: mytYearRange(year) });
+    }
+  }
+
+  return buckets.map(({ period, range }) => ({
+    period,
+    total: totalAFYC(eligible.filter((c) => inPeriod(c, range))),
+  }));
+}
 
 export default function Leaderboards() {
-  const { user, role, isLoading, isAdmin } = useAuth();
+  const { user, isLoading, isAdmin } = useAuth();
   const [activeCategory, setActiveCategory] = useState("GAD");
-  const [leaderboardData, setLeaderboardData] = useState<Record<string, LeaderboardEntry[]>>({
-    GAD: [], AD: [], AGM: [], Agt: []
-  });
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [cases, setCases] = useState<CaseRow[]>([]);
   const [loadingData, setLoadingData] = useState(true);
-  const [adProduction, setAdProduction] = useState<ADProduction[]>([]);
-  const [agmProductionList, setAgmProductionList] = useState<AGMEntry[]>([]);
   const [selectedAD, setSelectedAD] = useState<ADProduction | null>(null);
   const [selectedAGM, setSelectedAGM] = useState<AGMEntry | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [agmDialogOpen, setAgmDialogOpen] = useState(false);
-  const [timeFilter, setTimeFilter] = useState<"day" | "month" | "year">("month");
-  const [productionData, setProductionData] = useState<ProductionData[]>([]);
-  const [totalGroupProduction, setTotalGroupProduction] = useState(0);
-  const [totalGroupCases, setTotalGroupCases] = useState(0);
-  const [profilesMap, setProfilesMap] = useState<Map<string, Profile>>(new Map());
-  const [allCases, setAllCases] = useState<CaseWithDate[]>([]);
-  const [debugInfo, setDebugInfo] = useState<string>("");
-  const [orphanedCases, setOrphanedCases] = useState(0);
-  const [orphanedPremium, setOrphanedPremium] = useState(0);
-  const [dbStats, setDbStats] = useState<{ total: number; withPremium: number; withoutPremium: number }>({
-    total: 0,
-    withPremium: 0,
-    withoutPremium: 0
-  });
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>("month");
   const [currentUserCode, setCurrentUserCode] = useState<string>("");
-  const [hierarchiesBuilt, setHierarchiesBuilt] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [activeMembersCount, setActiveMembersCount] = useState(0);
 
-  
-
+  // Load profiles + cases ONCE (all pages) after auth settles; ignore stale responses.
   useEffect(() => {
-    if (user) {
-      fetchCurrentUserCode();
-      fetchRealLeaderboard();
-      fetchTotalProduction();
-    }
-  }, [user]);
+    if (isLoading || !user) return;
+    let cancelled = false;
 
-  const fetchCurrentUserCode = async () => {
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('agent_code')
-        .eq('email', user?.email)
-        .maybeSingle();
-      
-      if (data?.agent_code) {
-        setCurrentUserCode(data.agent_code);
+    const fetchRealLeaderboard = async () => {
+      try {
+        setLoadingData(true);
+        const [{ data: me }, profilesData, casesData] = await Promise.all([
+          supabase.from('profiles').select('agent_code').eq('email', user.email).maybeSingle(),
+          fetchAll(() => supabase.from('profiles').select('*').order('id')),
+          fetchAll(() =>
+            supabase
+              .from('cases')
+              .select('id, premium, status, agent_id, credited_agent_id, submission_date_timestamp, enforce_date')
+              .order('id'),
+          ),
+        ]);
+        if (cancelled) return;
+        setCurrentUserCode(me?.agent_code ?? "");
+        setProfiles(profilesData);
+        setCases(casesData);
+      } catch (err) {
+        console.error("Error fetching leaderboard:", err);
+      } finally {
+        if (!cancelled) setLoadingData(false);
       }
-    } catch (err) {
-      console.error("Error fetching user code:", err);
-    }
-  };
+    };
 
-  useEffect(() => {
-    if (activeCategory === "GAD" && allCases.length > 0) {
-      calculateProductionByTimeFilter();
-    }
-  }, [activeCategory, timeFilter, allCases]);
+    fetchRealLeaderboard();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isLoading]);
 
-  useEffect(() => {
-    // Only build hierarchies once when data is loaded and not yet built
-    if (!loadingData && leaderboardData.GAD.length > 0 && !hierarchiesBuilt) {
-      buildHierarchies();
-      setHierarchiesBuilt(true);
-    }
-  }, [loadingData, leaderboardData.GAD.length, hierarchiesBuilt]);
+  // Everything below is derived, so it updates when currentUserCode arrives.
+  const {
+    leaderboardData,
+    adProduction,
+    agmProductionList,
+    totalGroupProduction,
+    totalGroupCases,
+    orphanedCases,
+    orphanedPremium,
+    dbStats,
+    activeMembersCount,
+  } = useMemo(() => buildLeaderboards(profiles, cases, currentUserCode), [profiles, cases, currentUserCode]);
+
+  const productionData = useMemo(() => buildProductionTrend(cases, timeFilter), [cases, timeFilter]);
 
   const scrollToUser = () => {
     const userElement = document.getElementById(`user-${currentUserCode}`);
@@ -244,489 +385,6 @@ export default function Leaderboards() {
       setTimeout(() => {
         userElement.classList.remove('ring-2', 'ring-primary', 'ring-offset-2');
       }, 2000);
-    }
-  };
-
-  const fetchTotalProduction = async () => {
-    try {
-      console.log("🔍 Fetching total production from API...");
-      const response = await fetch(`${API_BASE_URL}/api/total-production`);
-      if (response.ok) {
-        const data = await response.json();
-        setTotalGroupProduction(data.total);
-        setTotalGroupCases(data.count);
-        
-        if (allCases.length > 0) {
-          const localTotal = allCases.reduce((sum, c) => sum + c.premium, 0);
-          setDebugInfo(`API: ${data.total.toFixed(2)} | Local: ${localTotal.toFixed(2)} | Diff: ${(data.total - localTotal).toFixed(2)}`);
-        }
-      }
-    } catch (err) {
-      console.error("❌ Error fetching total production:", err);
-    }
-  };
-
-  const calculateProductionByTimeFilter = () => {
-    if (allCases.length === 0) return;
-
-    const now = new Date();
-    let groupedData: Map<string, number> = new Map();
-
-    if (timeFilter === "month") {
-      for (let i = 5; i >= 0; i--) {
-        const date = subMonths(now, i);
-        const monthStart = startOfMonth(date);
-        const monthEnd = endOfMonth(date);
-        
-        const monthCases = allCases.filter(c => {
-          const caseDate = new Date(c.submission_date_timestamp);
-          return caseDate >= monthStart && caseDate <= monthEnd;
-        });
-        
-        const monthTotal = monthCases.reduce((sum, c) => sum + c.premium, 0);
-        groupedData.set(format(date, "MMM yyyy"), monthTotal);
-      }
-    } else if (timeFilter === "day") {
-      for (let i = 6; i >= 0; i--) {
-        const date = subDays(now, i);
-        const dayStart = new Date(date.setHours(0, 0, 0, 0));
-        const dayEnd = new Date(date.setHours(23, 59, 59, 999));
-        
-        const dayCases = allCases.filter(c => {
-          const caseDate = new Date(c.submission_date_timestamp);
-          return caseDate >= dayStart && caseDate <= dayEnd;
-        });
-        
-        const dayTotal = dayCases.reduce((sum, c) => sum + c.premium, 0);
-        groupedData.set(format(date, "dd MMM"), dayTotal);
-      }
-    } else {
-      const currentYear = now.getFullYear();
-      for (let i = 2; i >= 0; i--) {
-        const year = currentYear - i;
-        const yearStart = startOfYear(new Date(year, 0, 1));
-        const yearEnd = endOfYear(new Date(year, 0, 1));
-        
-        const yearCases = allCases.filter(c => {
-          const caseDate = new Date(c.submission_date_timestamp);
-          return caseDate >= yearStart && caseDate <= yearEnd;
-        });
-        
-        const yearTotal = yearCases.reduce((sum, c) => sum + c.premium, 0);
-        groupedData.set(year.toString(), yearTotal);
-      }
-    }
-
-    const data: ProductionData[] = Array.from(groupedData.entries()).map(([period, total]) => ({
-      period,
-      total
-    }));
-
-    setProductionData(data);
-  };
-
-  const buildHierarchies = () => {
-    console.log("Building hierarchies...");
-    const adResults = buildADHierarchy();
-    setAdProduction(adResults);
-    
-    const agmResults = buildAGMHierarchy();
-    setAgmProductionList(agmResults);
-    
-    updateADTabLeaderboard(adResults);
-  };
-
-  const getRecruitedByName = (agentCode: string): string | null => {
-    const profile = profilesMap.get(agentCode);
-    if (profile) {
-      return profile.introducer_name || profile.leader_name;
-    }
-    return null;
-  };
-
-  const buildADHierarchy = (): ADProduction[] => {
-    const ads = leaderboardData.AD.map(ad => ({
-      name: ad.name,
-      code: ad.agentCode,
-      premium: ad.premium,
-      cases: ad.cases,
-      recruited_by: getRecruitedByName(ad.agentCode)
-    }));
-
-    const agms = leaderboardData.AGM.map(agm => ({
-      name: agm.name,
-      code: agm.agentCode,
-      premium: agm.premium,
-      cases: agm.cases,
-      recruited_by: getRecruitedByName(agm.agentCode)
-    }));
-
-    const agentsMap = new Map<string, AgentEntry>();
-    
-    leaderboardData.GAD.forEach(person => {
-      const rankUpper = String(person.rank_title).toUpperCase();
-      const isAD = rankUpper.includes("AGENCY DIRECTOR") || rankUpper.includes("AD");
-      const isAGM = rankUpper.includes("AGENCY GROWTH MANAGER") || rankUpper.includes("AGM");
-      const isGAD = rankUpper.includes("GROUP AGENCY DIRECTOR") || rankUpper.includes("GAD");
-      
-      if (!isAD && !isAGM && !isGAD) {
-        agentsMap.set(person.agentCode, {
-          name: person.name,
-          agentCode: person.agentCode,
-          premium: person.premium,
-          cases: person.cases,
-          rank: person.rank_title,
-          recruited_by: getRecruitedByName(person.agentCode)
-        });
-      }
-    });
-
-    const adProductionList: ADProduction[] = ads.map(ad => {
-      const countedAgentCodes = new Set<string>();
-      const agmsUnderAD: AGMEntry[] = [];
-      const agentsUnderAD: AgentEntry[] = [];
-      
-      agms.forEach(agm => {
-        const agmProfile = profilesMap.get(agm.code);
-        if (agmProfile) {
-          const isUnderThisAD = 
-            (agmProfile.introducer_name && 
-              (agmProfile.introducer_name === ad.name || 
-               agmProfile.introducer_name === ad.code)) ||
-            (agmProfile.leader_name && 
-              (agmProfile.leader_name === ad.name || 
-               agmProfile.leader_name === ad.code));
-          
-          if (isUnderThisAD) {
-            const agentsUnderAGM: AgentEntry[] = [];
-            agentsMap.forEach((agent, agentCode) => {
-              const agentProfile = profilesMap.get(agentCode);
-              if (agentProfile && !countedAgentCodes.has(agentCode)) {
-                const isUnderThisAGM = 
-                  (agentProfile.introducer_name && 
-                    (agentProfile.introducer_name === agm.name || 
-                     agentProfile.introducer_name === agm.code)) ||
-                  (agentProfile.leader_name && 
-                    (agentProfile.leader_name === agm.name || 
-                     agentProfile.leader_name === agm.code));
-                
-                if (isUnderThisAGM) {
-                  agentsUnderAGM.push(agent);
-                  countedAgentCodes.add(agentCode);
-                }
-              }
-            });
-            
-            agmsUnderAD.push({
-              name: agm.name,
-              agentCode: agm.code,
-              premium: agm.premium,
-              cases: agm.cases,
-              agents: agentsUnderAGM,
-              recruited_by: agm.recruited_by
-            });
-            countedAgentCodes.add(agm.code);
-          }
-        }
-      });
-      
-      agentsMap.forEach((agent, agentCode) => {
-        if (countedAgentCodes.has(agentCode)) return;
-        
-        const profile = profilesMap.get(agentCode);
-        if (profile) {
-          const isDirectUnderAD = 
-            (profile.introducer_name && 
-              (profile.introducer_name === ad.name || 
-               profile.introducer_name === ad.code)) ||
-            (profile.leader_name && 
-              (profile.leader_name === ad.name || 
-               profile.leader_name === ad.code));
-          
-          if (isDirectUnderAD) {
-            agentsUnderAD.push(agent);
-            countedAgentCodes.add(agentCode);
-          }
-        }
-      });
-
-      const agmsTotal = agmsUnderAD.reduce((sum, agm) => sum + agm.premium + agm.agents.reduce((s, a) => s + a.premium, 0), 0);
-      const agmsCases = agmsUnderAD.reduce((sum, agm) => sum + agm.cases + agm.agents.reduce((s, a) => s + a.cases, 0), 0);
-      const agentsTotal = agentsUnderAD.reduce((sum, agent) => sum + agent.premium, 0);
-      const agentsCases = agentsUnderAD.reduce((sum, agent) => sum + agent.cases, 0);
-
-      return {
-        adName: ad.name,
-        adCode: ad.code,
-        totalPremium: ad.premium + agentsTotal + agmsTotal,
-        totalCases: ad.cases + agentsCases + agmsCases,
-        agms: agmsUnderAD,
-        agents: agentsUnderAD,
-        recruited_by: ad.recruited_by
-      };
-    });
-
-    return adProductionList.sort((a, b) => b.totalPremium - a.totalPremium);
-  };
-
-  const buildAGMHierarchy = (): AGMEntry[] => {
-    const agms = leaderboardData.AGM.map(agm => ({
-      name: agm.name,
-      code: agm.agentCode,
-      premium: agm.premium,
-      cases: agm.cases,
-      recruited_by: getRecruitedByName(agm.agentCode)
-    }));
-
-    const agentsMap = new Map<string, AgentEntry>();
-    
-    leaderboardData.GAD.forEach(person => {
-      const rankUpper = String(person.rank_title).toUpperCase();
-      const isAD = rankUpper.includes("AGENCY DIRECTOR") || rankUpper.includes("AD");
-      const isAGM = rankUpper.includes("AGENCY GROWTH MANAGER") || rankUpper.includes("AGM");
-      const isGAD = rankUpper.includes("GROUP AGENCY DIRECTOR") || rankUpper.includes("GAD");
-      
-      if (!isAD && !isAGM && !isGAD) {
-        agentsMap.set(person.agentCode, {
-          name: person.name,
-          agentCode: person.agentCode,
-          premium: person.premium,
-          cases: person.cases,
-          rank: person.rank_title,
-          recruited_by: getRecruitedByName(person.agentCode)
-        });
-      }
-    });
-
-    const agmProductionList: AGMEntry[] = agms.map(agm => {
-      const agentsUnderAGM: AgentEntry[] = [];
-      
-      agentsMap.forEach((agent, agentCode) => {
-        const profile = profilesMap.get(agentCode);
-        if (profile) {
-          const isUnderThisAGM = 
-            (profile.introducer_name && 
-              (profile.introducer_name === agm.name || 
-               profile.introducer_name === agm.code)) ||
-            (profile.leader_name && 
-              (profile.leader_name === agm.name || 
-               profile.leader_name === agm.code));
-          
-          if (isUnderThisAGM) {
-            agentsUnderAGM.push(agent);
-          }
-        }
-      });
-
-      const agentsTotal = agentsUnderAGM.reduce((sum, agent) => sum + agent.premium, 0);
-      const agentsCases = agentsUnderAGM.reduce((sum, agent) => sum + agent.cases, 0);
-
-      return {
-        name: agm.name,
-        agentCode: agm.code,
-        premium: agm.premium + agentsTotal,
-        cases: agm.cases + agentsCases,
-        agents: agentsUnderAGM,
-        recruited_by: agm.recruited_by
-      };
-    });
-
-    return agmProductionList.sort((a, b) => b.premium - a.premium);
-  };
-
-  const updateADTabLeaderboard = (adResults: ADProduction[]) => {
-    const updatedADLeaderboard = adResults.map((ad, index) => ({
-      rank: index + 1,
-      name: ad.adName,
-      agentCode: ad.adCode,
-      cases: ad.totalCases,
-      premium: ad.totalPremium,
-      rank_title: "AD",
-      isCurrentUser: currentUserCode === ad.adCode,
-    }));
-    
-    setLeaderboardData(prev => ({
-      ...prev,
-      AD: updatedADLeaderboard
-    }));
-  };
-
-  const fetchAllCasesWithPagination = async (table: "cases" | "profiles", select: string, pageSize: number = 1000) => {
-    let allData: any[] = [];
-    let page = 0;
-    let hasMore = true;
-
-    while (hasMore) {
-      const { data, error } = await supabase
-        .from(table)
-        .select(select)
-        .range(page * pageSize, (page + 1) * pageSize - 1);
-
-      if (error) throw error;
-      
-      if (data && data.length > 0) {
-        allData = [...allData, ...data];
-        page++;
-        console.log(`📊 Fetched page ${page}: ${data.length} records from ${table} (total so far: ${allData.length})`);
-      }
-      
-      if (!data || data.length < pageSize) {
-        hasMore = false;
-      }
-    }
-
-    return allData;
-  };
-
-  const fetchRealLeaderboard = async () => {
-    try {
-      setLoadingData(true);
-      setHierarchiesBuilt(false);
-      
-      const { count: totalCasesCount, error: countError } = await supabase
-        .from('cases')
-        .select('*', { count: 'exact', head: true });
-
-      if (countError) throw countError;
-      console.log("📊 Total cases in database:", totalCasesCount);
-
-      const { data: profilesData, error: profilesError } = await supabase
-        .from('profiles')
-        .select('*');
-
-      if (profilesError) throw profilesError;
-
-      // Calculate active members count based on status = 'active'
-      const activeCount = profilesData?.filter(p => p.status?.toLowerCase() === 'active').length || 0;
-      setActiveMembersCount(activeCount);
-      console.log("📊 Active Members Count (status='active'):", activeCount);
-
-      const profileMap = new Map<string, Profile>();
-      profilesData?.forEach((profile: any) => {
-        profileMap.set(profile.agent_code, profile);
-      });
-      setProfilesMap(profileMap);
-
-      const allCasesWithDates = await fetchAllCasesWithPagination(
-        'cases', 
-        'premium, submission_date_timestamp, agent_id, credited_agent_id'
-      );
-
-      // Filter cases to only include active cases (approved or pending)
-      // We need to fetch the status for each case first
-      const allCasesWithStatus = await fetchAllCasesWithPagination(
-        'cases',
-        'premium, submission_date_timestamp, agent_id, credited_agent_id, status'
-      );
-
-      // Filter to only active cases (approved/inforce or pending)
-      const activeCasesWithDates = allCasesWithStatus.filter(c => isActiveStatus(c.status));
-      
-      const formattedCases = activeCasesWithDates.map(c => ({
-        premium: Number(c.premium || 0),
-        submission_date_timestamp: c.submission_date_timestamp,
-        agent_id: c.agent_id || c.credited_agent_id
-      }));
-      
-      setAllCases(formattedCases);
-
-      // Calculate total group production from active cases only
-      const activeTotal = activeCasesWithDates.reduce((sum, c) => sum + (Number(c.premium) || 0), 0);
-      setTotalGroupProduction(activeTotal);
-      setTotalGroupCases(activeCasesWithDates.length);
-
-      const allCasesData = await fetchAllCasesWithPagination(
-        'cases',
-        'premium, agent_id, credited_agent_id, status'
-      );
-
-      if (allCasesData && profilesData) {
-        const stats: Record<string, { premium: number; cases: number }> = {};
-        let orphanedCount = 0;
-        let orphanedTotal = 0;
-        let matchedTotal = 0;
-
-        allCasesData.forEach((c: any) => {
-          const amt = Number(c.premium || 0);
-          const agentId = c.credited_agent_id || c.agent_id;
-          
-          // Only include active cases (approved/inforce or pending)
-          if (!isActiveStatus(c.status)) return;
-          
-          if (profileMap.has(agentId)) {
-            if (!stats[agentId]) stats[agentId] = { premium: 0, cases: 0 };
-            stats[agentId].premium += amt;
-            stats[agentId].cases += 1;
-            matchedTotal += amt;
-          } else {
-            orphanedCount++;
-            orphanedTotal += amt;
-          }
-        });
-
-        setOrphanedCases(orphanedCount);
-        setOrphanedPremium(orphanedTotal);
-        setDbStats({
-          total: allCasesData.length,
-          withPremium: allCasesData.filter((c: any) => c.premium > 0).length,
-          withoutPremium: allCasesData.filter((c: any) => !c.premium || c.premium === 0).length
-        });
-
-        const categories: Record<string, LeaderboardEntry[]> = { 
-          GAD: [], 
-          AD: [], 
-          AGM: [], 
-          Agt: [] 
-        };
-        
-        profilesData.forEach((p: any) => {
-          const pStats = stats[p.agent_code] || { premium: 0, cases: 0 };
-          const rankTitle = p.rank || "Agent";
-          
-          const entry: LeaderboardEntry = {
-            rank: 0,
-            name: p.full_name || "Unknown",
-            agentCode: p.agent_code || "",
-            cases: pStats.cases,
-            premium: pStats.premium,
-            rank_title: rankTitle,
-            isCurrentUser: p.email === user?.email,
-            leader_name: p.leader_name,
-            introducer_name: p.introducer_name
-          };
-
-          categories["GAD"].push(entry);
-
-          const rankUpper = String(rankTitle).toUpperCase();
-          
-          if (rankUpper.includes("AGENCY DIRECTOR") || rankUpper.includes("AD")) {
-            categories["AD"].push(entry);
-          } 
-          else if (rankUpper.includes("AGENCY GROWTH MANAGER") || rankUpper.includes("AGM")) {
-            categories["AGM"].push(entry);
-          } 
-          else if (!rankUpper.includes("GROUP AGENCY DIRECTOR") && 
-                   !rankUpper.includes("GAD") && 
-                   !rankUpper.includes("AGENCY DIRECTOR") && 
-                   !rankUpper.includes("AD") &&
-                   !rankUpper.includes("AGENCY GROWTH MANAGER") && 
-                   !rankUpper.includes("AGM")) {
-            categories["Agt"].push(entry);
-          }
-        });
-
-        categories["GAD"].sort((a, b) => b.premium - a.premium);
-        categories["GAD"] = categories["GAD"].map((item, index) => ({ ...item, rank: index + 1 }));
-        
-        categories["Agt"].sort((a, b) => b.premium - a.premium);
-        categories["Agt"] = categories["Agt"].map((item, index) => ({ ...item, rank: index + 1 }));
-
-        setLeaderboardData(categories);
-      }
-    } catch (err) {
-      console.error("Error fetching leaderboard:", err);
-    } finally {
-      setLoadingData(false);
     }
   };
 
@@ -971,12 +629,6 @@ export default function Leaderboards() {
                     </CardContent>
                   </Card>
 
-                  {debugInfo && (
-                    <Card className="bg-yellow-50 border-yellow-200">
-                      <CardContent className="p-2"><p className="text-xs font-mono">{debugInfo}</p></CardContent>
-                    </Card>
-                  )}
-
                   {/* Total Production Card - Now only shows Approved + Pending (excludes Declined/Cancelled) */}
                   <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20">
                     <CardContent className="p-8">
@@ -1006,12 +658,12 @@ export default function Leaderboards() {
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between">
                       <CardTitle className="text-lg">Production Trend</CardTitle>
-                      <Select value={timeFilter} onValueChange={(value: any) => setTimeFilter(value)}>
+                      <Select value={timeFilter} onValueChange={(value) => setTimeFilter(value as TimeFilter)}>
                         <SelectTrigger className="w-[120px]"><Calendar className="h-4 w-4 mr-2" /><SelectValue /></SelectTrigger>
                         <SelectContent><SelectItem value="day">Daily</SelectItem><SelectItem value="month">Monthly</SelectItem><SelectItem value="year">Yearly</SelectItem></SelectContent>
                       </Select>
                     </CardHeader>
-                    <CardContent><div className="h-[300px]"><ResponsiveContainer width="100%" height="100%"><LineChart data={productionData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip formatter={(value: any) => [`${formatAFYC(value)} AFYC`, 'Production']} /><Legend /><Line type="monotone" dataKey="total" stroke="#8884d8" name="Total Production" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div></CardContent>
+                    <CardContent><div className="h-[300px]"><ResponsiveContainer width="100%" height="100%"><LineChart data={productionData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip formatter={(value: number | string) => [`${formatAFYC(Number(value))} AFYC`, 'Production']} /><Legend /><Line type="monotone" dataKey="total" stroke="#8884d8" name="Total Production" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div></CardContent>
                   </Card>
 
                   {/* AD Production List */}
@@ -1255,7 +907,7 @@ export default function Leaderboards() {
                     <div className="bg-primary/10 p-3 border-b"><h4 className="font-semibold text-primary">AGMs Under {selectedAD.adName}</h4></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAD.agms.map((agm, idx) => (
-                        <div key={idx} className="p-3 hover:bg-muted/30 cursor-pointer" onClick={() => { setSelectedAGM(agm); setAgmDialogOpen(true); }}>
+                        <div key={idx} className="p-3 hover:bg-muted/30 cursor-pointer" onClick={() => { setSelectedAGM(agmProductionList.find((a) => a.agentCode === agm.agentCode) ?? agm); setAgmDialogOpen(true); }}>
                           <div className="flex justify-between items-center">
                             <div>
                               <p className="font-medium">{agm.name}</p>
