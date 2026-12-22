@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
 import type { Database } from "@/integrations/supabase/types";
 import { afycByAgent, productionDate, type CaseLike } from "@/lib/caseRules";
-import { inRange, mytMonthRange, parseDbDate } from "@/lib/myTime";
+import { inRange, mytMonthRange } from "@/lib/myTime";
 import { isActiveAgent, rankCategory, type RankCategory } from "@/lib/ranks";
 
 type CaseRow = Database["public"]["Tables"]["cases"]["Row"];
@@ -270,12 +270,12 @@ export function LiveRankings({ cases, profiles, filterMode = false, selectedMont
   const monthSelected = filterMode && selectedMonth !== undefined && selectedYear !== undefined;
 
   // Filter mode: cases counting in the selected MYT month (production date —
-  // enforce date for approved, submission date otherwise — falling back to
-  // entry_month when a case has no usable date). Otherwise: all cases.
+  // enforce date for approved, submission date otherwise; same rule as the
+  // Dashboard cards). Otherwise: all cases.
   const periodCases = useMemo(() => {
     if (!monthSelected) return cases;
     const range = mytMonthRange(selectedYear, selectedMonth);
-    return cases.filter((c) => inRange(productionDate(toCaseLike(c)) ?? parseDbDate(c.entry_month), range));
+    return cases.filter((c) => inRange(productionDate(toCaseLike(c)), range));
   }, [cases, monthSelected, selectedMonth, selectedYear]);
 
   const filterText = monthSelected ? `${monthOptions[selectedMonth]?.label} ${selectedYear}` : null;

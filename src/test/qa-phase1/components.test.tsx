@@ -27,8 +27,8 @@ describe("LiveRankings month filter", () => {
     { agent_code: "A2", full_name: "Feb Agent", rank: "AGENCY DIRECTOR" },
   ];
   const cases = [
-    { agent_id: "A1", premium: 1000, entry_month: "2026-01-15" },
-    { agent_id: "A2", premium: 5000, entry_month: "2026-02-10" },
+    { agent_id: "A1", premium: 1000, status: "Pending for UnderWriting", submission_date_timestamp: "2026-01-15T00:00:00+00:00" },
+    { agent_id: "A2", premium: 5000, status: "Pending for UnderWriting", submission_date_timestamp: "2026-02-10T00:00:00+00:00" },
   ];
 
   it("with filterMode shows only the selected month's agents", () => {

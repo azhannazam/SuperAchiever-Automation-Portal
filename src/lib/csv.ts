@@ -4,7 +4,13 @@
 import { mytParts } from "./myTime";
 
 /** Quote one CSV field; null/undefined become an empty field. */
-export const csvEscape = (value: unknown): string => `"${String(value ?? "").replace(/"/g, '""')}"`;
+// Text starting with = + - @ (or tab/CR) is prefixed with ' so Excel won't run it
+// as a formula (CSV injection). Real numbers are left untouched.
+export const csvEscape = (value: unknown): string => {
+  let text = String(value ?? "");
+  if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+};
 
 /** Build a full CSV document (with BOM) from a header row and data rows. */
 export const toCsv = (headers: string[], rows: unknown[][]): string =>

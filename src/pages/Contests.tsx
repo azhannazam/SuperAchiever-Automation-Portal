@@ -24,7 +24,7 @@ import { fetchAll } from "@/lib/fetchAll";
 import { classifyStatus, isApproved } from "@/lib/caseStatus";
 import { afycByAgent, creditedAgent, inPeriod, productionDate, totalAFYC, type CaseLike } from "@/lib/caseRules";
 import { inRange, mytMidnight, mytMonthRange, mytYearRange, parseDbDate } from "@/lib/myTime";
-import { rankCategory } from "@/lib/ranks";
+import { isActiveAgent, rankCategory } from "@/lib/ranks";
 
 // ============================================================
 // 1. INTERFACES
@@ -436,7 +436,10 @@ export default function Contests() {
       
       setEnacLeaderboard(enacList);
       
-      const afycList: LeaderboardEntry[] = Object.entries(afycMap).map(([id, val]) => {
+      const afycList: LeaderboardEntry[] = Object.entries(afycMap).filter(([id]) => {
+        const p = profilesData.find(p => p.agent_code === id);
+        return !p || isActiveAgent(p);
+      }).map(([id, val]) => {
         const p = profilesData.find(p => p.agent_code === id);
         return { id, name: p?.full_name || id, value: val, designation: p?.rank || "Agent" };
       }).sort((a, b) => b.value - a.value);
@@ -444,7 +447,7 @@ export default function Contests() {
       
       const growBigList: LeaderboardEntry[] = profilesData.filter(p => {
         const cat = rankCategory(p.rank);
-        return cat === "GAD" || cat === "AD";
+        return (cat === "GAD" || cat === "AD") && isActiveAgent(p);
       }).map(p => {
         const afyc = afycMap[p.agent_code] || 0;
         return { id: p.agent_code, name: p.full_name, value: afyc, designation: p.rank };

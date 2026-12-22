@@ -102,8 +102,9 @@ function summarizePeriod(cases: CaseData[], range: { start: Date; end: Date }) {
   const pendingCases = inRangeCases.filter((c) => isPending(c.status));
   const declinedCases = inRangeCases.filter((c) => isDeclined(c.status));
   return {
-    // Total = approved + pending + declined (each case in exactly one category).
-    totalCount: approvedCases.length + pendingCases.length + declinedCases.length,
+    // Total = every case in the period (approved + pending + declined + other),
+    // matching "Total Cases" on the Cases page.
+    totalCount: inRangeCases.length,
     approved: approvedCases.length,
     pending: pendingCases.length,
     declined: declinedCases.length,
@@ -704,7 +705,7 @@ export default function Dashboard() {
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
             <LiveRankings 
-              cases={cases} 
+              cases={allCases} 
               profiles={profiles} 
               filterMode={filterMode} 
               selectedMonth={selectedMonth} 

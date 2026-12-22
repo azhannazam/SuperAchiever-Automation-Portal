@@ -61,7 +61,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import * as XLSX from "xlsx";
 import { classifyStatus, isAFYCEligible, isPostponed, statusLabel, type StatusCategory } from "@/lib/caseStatus";
-import { agentCasesOrFilter, countByStatus, creditedAgent, submissionDate, totalAFYC } from "@/lib/caseRules";
+import { agentCasesOrFilter, countByStatus, creditedAgent, premiumOf, productionDate, submissionDate, totalAFYC } from "@/lib/caseRules";
 import { formatMytDate, mytMidnight, mytToday, parseDbDate } from "@/lib/myTime";
 import { fetchAll } from "@/lib/fetchAll";
 import { downloadCsv, mytIsoDate, toCsv } from "@/lib/csv";
@@ -159,7 +159,9 @@ const filterCases = (cases: Case[], filters: Filters): Case[] => {
     if (!matchesStatusFilter(c.status, filters.status)) return false;
     if (filters.paymentFrequency !== "all" && c.payment_frequency !== filters.paymentFrequency) return false;
     if (start || end) {
-      const d = submissionDate(c);
+      // Same period rule as the Dashboard: approved cases count on their enforce
+      // date (fallback submission date), others on their submission date.
+      const d = productionDate(c);
       if (!d) return false;
       if (start && d.getTime() < start.getTime()) return false;
       if (end && d.getTime() >= end.getTime()) return false;
@@ -446,7 +448,7 @@ export default function Cases() {
         "Agent ID": creditedAgent(c),
         "Agent Name": c.client_name ?? "",
         "Product": c.product_type || "N/A",
-        "AFYC (RM)": (c.premium || 0).toFixed(0),
+        "AFYC (RM)": premiumOf(c).toFixed(0),
         "Status": statusLabel(c.status),
         "Submission Date": formatMytDate(submissionDate(c), "N/A"),
         "Enforce Date": formatMytDate(parseDbDate(c.enforce_date), "N/A"),
@@ -519,7 +521,7 @@ export default function Cases() {
         creditedAgent(c),
         c.client_name,
         c.product_type || "N/A",
-        (c.premium || 0).toFixed(0),
+        premiumOf(c).toFixed(0),
         statusLabel(c.status),
         mytIsoDate(submissionDate(c)),
         mytIsoDate(parseDbDate(c.enforce_date)),
