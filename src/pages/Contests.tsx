@@ -319,7 +319,7 @@ function ContestCard({ def, result, summary, ended, onOpen }: {
     <button type="button" onClick={onOpen} className="group rounded-2xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
       <Card className="relative h-full min-h-[220px] overflow-hidden rounded-2xl border-none shadow-md transition-shadow group-hover:shadow-xl">
         <img src={IMAGES[def.id]} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/60 to-black/30" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/75 to-black/55" />
         <CardContent className="relative z-10 p-5 h-full flex flex-col justify-between gap-4 text-white">
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
