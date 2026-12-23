@@ -59,7 +59,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import * as XLSX from "xlsx";
 import { classifyStatus, isAFYCEligible, isPostponed, statusLabel, type StatusCategory } from "@/lib/caseStatus";
 import { agentCasesOrFilter, countByStatus, creditedAgent, premiumOf, productionDate, submissionDate, totalAFYC } from "@/lib/caseRules";
 import { formatMytDate, mytMidnight, mytToday, parseDbDate } from "@/lib/myTime";
@@ -399,7 +398,7 @@ export default function Cases() {
 
   const pct = (n: number, total: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
-  const handleExportStyledExcel = () => {
+  const handleExportStyledExcel = async () => {
     const filteredForExport = filteredCases;
     
     if (filteredForExport.length === 0) {
@@ -410,6 +409,7 @@ export default function Cases() {
     setExporting(true);
 
     try {
+      const XLSX = await import("xlsx"); // loaded only when exporting
       const wb = XLSX.utils.book_new();
       const exportCounts = countByStatus(filteredForExport);
       const exportAFYC = totalAFYC(filteredForExport);

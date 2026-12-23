@@ -35,7 +35,6 @@ import { format, isValid } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import * as XLSX from "xlsx";
 import { classifyStatus, isAFYCEligible, isPostponed, statusLabel, type StatusCategory } from "@/lib/caseStatus";
 import { agentCasesOrFilter, countByStatus, creditedAgent, premiumOf, submissionDate, totalAFYC } from "@/lib/caseRules";
 import { formatMytDate, mytDayRange, parseDbDate } from "@/lib/myTime";
@@ -191,7 +190,7 @@ export default function TodayCases() {
   const totalPremium = useMemo(() => totalAFYC(cases), [cases]);
   const pct = (n: number, total: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
-  const handleExportStyledExcel = () => {
+  const handleExportStyledExcel = async () => {
     if (cases.length === 0) {
       toast.error("No data to export");
       return;
@@ -200,6 +199,7 @@ export default function TodayCases() {
     setExporting(true);
 
     try {
+      const XLSX = await import("xlsx"); // loaded only when exporting
       const wb = XLSX.utils.book_new();
 
       const coverData = [

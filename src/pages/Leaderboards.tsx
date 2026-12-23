@@ -50,7 +50,6 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import { toast } from "sonner";
-import * as XLSX from "xlsx";
 import { isAFYCEligible } from "@/lib/caseStatus";
 import { afycByAgent, creditedAgent, inPeriod, premiumOf, totalAFYC } from "@/lib/caseRules";
 import { mytMidnight, mytMonthRange, mytParts, mytToday, mytYearRange } from "@/lib/myTime";
@@ -392,10 +391,11 @@ export default function Leaderboards() {
     }
   };
 
-  const handleExportStyledExcel = () => {
+  const handleExportStyledExcel = async () => {
     setExporting(true);
 
     try {
+      const XLSX = await import("xlsx"); // loaded only when exporting
       const wb = XLSX.utils.book_new();
       const currentData = leaderboardData[activeCategory] || [];
       const categoryLabel = rankCategories.find(c => c.id === activeCategory)?.label || activeCategory;
