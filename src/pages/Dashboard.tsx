@@ -1,4 +1,3 @@
-import { API_BASE_URL } from "@/lib/api";
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -9,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { supabase } from "@/integrations/supabase/client";
-import { PROFILE_COLUMNS } from "@/lib/profiles";
+import { PROFILE_COLUMNS, latestReportUpload } from "@/lib/profiles";
 import type { Database } from "@/integrations/supabase/types";
 import {
   FileText,
@@ -136,7 +135,6 @@ export default function Dashboard() {
   const [loadingData, setLoadingData] = useState(true);
   const [lastUploadDate, setLastUploadDate] = useState<string | null>(null);
   const [selectedStat, setSelectedStat] = useState<StatDetail | null>(null);
-  const [apiConnected, setApiConnected] = useState(false);
   
   // Filter mode
   const [filterMode, setFilterMode] = useState(false);
@@ -190,18 +188,8 @@ export default function Dashboard() {
 
     const fetchLastUploadDateFromAPI = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/history?limit=1&status=success&type=report_316`);
-        
-        if (response.ok) {
-          const historyData = await response.json();
-          if (historyData && historyData.length > 0) {
-            setLastUploadDate(historyData[0].uploadDate);
-            setApiConnected(true);
-            return;
-          }
-        }
-        // (A Supabase fallback used to query "reports_history", which does not exist.
-        //  Upload history moves into Supabase in Phase 3.)
+        const latest = await latestReportUpload();
+        if (latest) setLastUploadDate(latest.date);
       } catch (error) {
         console.error("Error fetching last upload date:", error);
       }

@@ -288,6 +288,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      latest_report_upload: {
+        Args: Record<PropertyKey, never>
+        Returns: { upload_date: string; file_name: string }[]
+      }
       link_my_agent_profile: {
         Args: { p_agent_code: string }
         Returns: { agent_code: string; full_name: string }[]

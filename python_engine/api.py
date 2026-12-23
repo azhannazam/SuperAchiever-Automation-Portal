@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Callable, Dict, Optional
 
 import aiofiles
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
+from auth import require_admin
 from database import count_rows, fetch_all, require_client
 from excel_bot import ImportFailed, process_report_316
 from history_store import HistoryStore
@@ -53,13 +54,19 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="SuperAchiever Data Processing API", lifespan=lifespan)
 
-_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+# Every route except "/" and "/api/health" needs an admin's Supabase login token.
+ADMIN = Depends(require_admin)
+
+# Websites allowed to call this API. Set ALLOWED_ORIGINS to the deployed site's address
+# (comma-separated). The default covers only the local dev server.
+_origins = [o.strip().rstrip("/") for o in os.getenv(
+    "ALLOWED_ORIGINS", "http://localhost:8080,http://127.0.0.1:8080").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_origins or ["*"],
+    allow_origins=_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -174,10 +181,12 @@ def health_check():
         count_rows("profiles")
         return {"status": "healthy", "supabase": "connected", "timestamp": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
-        return {"status": "degraded", "supabase": f"error: {exc}", "timestamp": datetime.now(timezone.utc).isoformat()}
+        # Public endpoint (keep-alive pings): log the detail, don't return it.
+        logger.warning("Health check could not reach Supabase: %s", exc)
+        return {"status": "degraded", "supabase": "unreachable", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
-@app.get("/api/stats")
+@app.get("/api/stats", dependencies=[ADMIN])
 def get_stats():
     try:
         latest = require_client().table("cases").select("submission_date_timestamp") \
@@ -193,7 +202,7 @@ def get_stats():
         raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
 
 
-@app.get("/api/total-production")
+@app.get("/api/total-production", dependencies=[ADMIN])
 def get_total_production():
     """Total AFYC using the same rule as the website (approved + pending incl. postponed)."""
     try:
@@ -205,19 +214,19 @@ def get_total_production():
             "allCases": len(rows)}
 
 
-@app.post("/api/process-report-316")
+@app.post("/api/process-report-316", dependencies=[ADMIN])
 async def process_report_316_endpoint(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     path, size_mb, display = await save_upload(file)
     return start_job(background_tasks, "report_316", path, size_mb, display, process_report_316)
 
 
-@app.post("/api/import-agent-master")
+@app.post("/api/import-agent-master", dependencies=[ADMIN])
 async def import_agent_master_endpoint(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     path, size_mb, display = await save_upload(file)
     return start_job(background_tasks, "master_import", path, size_mb, display, import_agent_master)
 
 
-@app.get("/api/processing-status/{job_id}")
+@app.get("/api/processing-status/{job_id}", dependencies=[ADMIN])
 def get_processing_status(job_id: str):
     running_before = _current_job  # read BEFORE the history row, so a job finishing meanwhile isn't "orphaned"
     entry = history.get(job_id)
@@ -235,13 +244,13 @@ def get_processing_status(job_id: str):
             "records": entry.get("records", 0), "error": error, "details": entry.get("details") or {}}
 
 
-@app.get("/api/history")
+@app.get("/api/history", dependencies=[ADMIN])
 def get_history(limit: int = 20, status: Optional[str] = None, type: Optional[str] = None):
     """Upload history, newest first. e.g. ?status=success&type=report_316 for the last good case upload."""
     return history.list(limit, status=status, type=type)
 
 
-@app.get("/api/download-latest/{filename}")
+@app.get("/api/download-latest/{filename}", dependencies=[ADMIN])
 def download_latest(filename: str):
     """Download a generated report (e.g. the missing-agent-codes list). Only files in logs/."""
     name = os.path.basename(filename)
@@ -253,7 +262,7 @@ def download_latest(filename: str):
     return FileResponse(path=path, filename=name, media_type="text/plain")
 
 
-@app.get("/api/recent-cases")
+@app.get("/api/recent-cases", dependencies=[ADMIN])
 def get_recent_cases(limit: int = 10):
     limit = max(1, min(limit, 100))
     try:

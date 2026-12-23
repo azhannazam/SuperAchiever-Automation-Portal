@@ -1,4 +1,4 @@
-import { API_BASE_URL } from "@/lib/api";
+import { latestReportUpload } from "@/lib/profiles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -154,16 +154,8 @@ export default function TodayCases() {
 
   const fetchLastUploadInfo = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/history?limit=1&status=success&type=report_316`);
-      if (response.ok) {
-        const historyData = await response.json();
-        if (historyData && historyData.length > 0) {
-          setLastUploadInfo({
-            date: historyData[0].uploadDate,
-            fileName: historyData[0].fileName
-          });
-        }
-      }
+      const latest = await latestReportUpload();
+      if (latest) setLastUploadInfo(latest);
     } catch (error) {
       console.error("Error fetching last upload info:", error);
     }

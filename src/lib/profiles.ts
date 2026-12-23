@@ -14,3 +14,10 @@ export async function adminProfileEmails(): Promise<Map<string, string>> {
   if (error) throw error;
   return new Map((data ?? []).map((r) => [r.agent_code, r.email ?? ""]));
 }
+
+/** Date and file name of the latest successful Report 316 import, for any signed-in user. */
+export async function latestReportUpload(): Promise<{ date: string; fileName: string } | null> {
+  const { data, error } = await supabase.rpc("latest_report_upload");
+  if (error || !data?.length) return null;
+  return { date: data[0].upload_date, fileName: data[0].file_name };
+}
