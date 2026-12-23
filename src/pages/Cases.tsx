@@ -599,7 +599,7 @@ export default function Cases() {
         />
 
         {/* Stats Cards - Now showing accurate counts from all cases */}
-        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")}>
+        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 2xl:grid-cols-6" : "lg:grid-cols-3 2xl:grid-cols-5")}>
           <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-blue-50 to-white">
             <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
               <div className="hidden shrink-0 rounded-xl bg-blue-100 p-3 sm:block">
@@ -663,13 +663,13 @@ export default function Cases() {
           )}
           
           {/* With five cards the AFYC card takes a full row on phones instead of leaving a gap. */}
-          <Card className={cn("rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-purple-50 to-white", counts.other === 0 && "col-span-2 lg:col-span-1")} style={{ animationDelay: "0.4s" }}>
+          <Card className={cn("rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-purple-50 to-white", counts.other === 0 && "col-span-2 2xl:col-span-1")} style={{ animationDelay: "0.4s" }}>
             <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
               <div className="hidden shrink-0 rounded-xl bg-purple-100 p-3 sm:block">
                 <TrendingUp className="h-6 w-6 text-purple-600" />
               </div>
               <div className="min-w-0">
-                <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl lg:text-lg xl:text-2xl">{formatAFYC(totalPremiumSum)}</p>
+                <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl">{formatAFYC(totalPremiumSum)}</p>
                 <p className="text-xs font-semibold uppercase tracking-wide text-purple-500">Total AFYC*</p>
                 <p className="mt-0.5 text-[10px] text-purple-400">*Approved + Pending + Postponed</p>
               </div>

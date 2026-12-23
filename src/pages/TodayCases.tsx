@@ -442,7 +442,7 @@ export default function TodayCases() {
         )}
 
         {/* Stats Cards - Fixed to show correct counts */}
-        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")}>
+        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 2xl:grid-cols-6" : "lg:grid-cols-3 2xl:grid-cols-5")}>
           <Card className="bg-gradient-to-br from-blue-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up">
             <CardContent className="p-4 sm:p-6">
               <div className="flex items-center justify-between gap-2">
@@ -463,7 +463,7 @@ export default function TodayCases() {
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-purple-600 sm:text-sm">Total AFYC</p>
-                  <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl lg:text-lg xl:text-2xl">{formatAFYC(totalPremium)}</p>
+                  <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl">{formatAFYC(totalPremium)}</p>
                   <p className="text-xs text-purple-500 mt-1">Today's value</p>
                 </div>
                 <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-purple-100 sm:flex">
