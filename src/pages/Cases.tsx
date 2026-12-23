@@ -607,7 +607,7 @@ export default function Cases() {
               </div>
               <div className="min-w-0">
                 <p className="break-words text-xl font-bold text-blue-900 sm:text-2xl">{counts.total.toLocaleString()}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-blue-500">Total Cases</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-500">Total Cases</p>
               </div>
             </CardContent>
           </Card>
@@ -619,7 +619,7 @@ export default function Cases() {
               </div>
               <div className="min-w-0">
                 <p className="break-words text-xl font-bold text-emerald-900 sm:text-2xl">{counts.approved.toLocaleString()}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-500">Approved/Inforce</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-500">Approved/Inforce</p>
               </div>
             </CardContent>
           </Card>
@@ -631,7 +631,7 @@ export default function Cases() {
               </div>
               <div className="min-w-0">
                 <p className="break-words text-xl font-bold text-amber-900 sm:text-2xl">{counts.pending.toLocaleString()}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-500">Pending (incl. Postponed)</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-amber-500">Pending (incl. Postponed)</p>
               </div>
             </CardContent>
           </Card>
@@ -643,7 +643,7 @@ export default function Cases() {
               </div>
               <div className="min-w-0">
                 <p className="break-words text-xl font-bold text-rose-900 sm:text-2xl">{counts.declined.toLocaleString()}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-rose-500">Declined/Cancelled</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-rose-500">Declined / Cancelled</p>
               </div>
             </CardContent>
           </Card>
@@ -656,7 +656,7 @@ export default function Cases() {
                 </div>
                 <div className="min-w-0">
                   <p className="break-words text-xl font-bold text-slate-900 sm:text-2xl">{counts.other.toLocaleString()}</p>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Other</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Other</p>
                 </div>
               </CardContent>
             </Card>
@@ -669,8 +669,8 @@ export default function Cases() {
                 <TrendingUp className="h-6 w-6 text-purple-600" />
               </div>
               <div className="min-w-0">
-                <p className="break-words text-xl font-bold text-purple-900 sm:text-2xl">{formatAFYC(totalPremiumSum)}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-purple-500">Total AFYC*</p>
+                <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl lg:text-lg xl:text-2xl">{formatAFYC(totalPremiumSum)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-purple-500">Total AFYC*</p>
                 <p className="mt-0.5 text-[10px] text-purple-400">*Approved + Pending + Postponed</p>
               </div>
             </CardContent>
@@ -851,7 +851,7 @@ export default function Cases() {
             ) : (
               <>
                 <div className="overflow-x-auto">
-                  <Table className="min-w-[860px]">
+                  <Table className="min-w-[620px] md:min-w-[860px]">
                     <TableHeader>
                       <TableRow className="bg-gradient-to-r from-slate-50 to-white">
                         <TableHead className="font-bold">Submission Date</TableHead>
@@ -860,9 +860,9 @@ export default function Cases() {
                         <TableHead className="font-bold">Agent Name</TableHead>
                         <TableHead className="font-bold">Product</TableHead>
                         <TableHead className="text-right font-bold">AFYC</TableHead>
-                        <TableHead className="font-bold">Frequency</TableHead>
+                        <TableHead className="hidden font-bold md:table-cell">Frequency</TableHead>
                         <TableHead className="font-bold">Status</TableHead>
-                        <TableHead className="font-bold">Enforce Date</TableHead>
+                        <TableHead className="hidden font-bold md:table-cell">Enforce Date</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -885,14 +885,14 @@ export default function Cases() {
                               </span>
                             </TableCell>
                           )}
-                          <TableCell className="font-medium">{item.client_name || "-"}</TableCell>
+                          <TableCell className="min-w-[140px] font-medium">{item.client_name || "-"}</TableCell>
                           <TableCell className="text-muted-foreground text-xs">
                             {item.product_type || "N/A"}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right font-bold">
                             {formatAFYC(item.premium)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="hidden md:table-cell">
                             {item.payment_frequency ? (
                               <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
                                 <CreditCard className="h-3 w-3 mr-1" />
@@ -905,7 +905,7 @@ export default function Cases() {
                           <TableCell>
                             <StatusBadge status={item.status} />
                           </TableCell>
-                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                          <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
                             {formatDisplayDate(item.enforce_date)}
                           </TableCell>
                         </TableRow>

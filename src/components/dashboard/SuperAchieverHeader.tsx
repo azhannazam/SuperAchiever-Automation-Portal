@@ -100,8 +100,8 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
       {/* Main Content */}
       <div className="relative z-10">
-        <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
-          <div className="space-y-0 text-center md:text-left">
+        <div className="flex flex-col items-center justify-between gap-6 xl:flex-row">
+          <div className="space-y-0 text-center xl:text-left">
             {/* Animated Badge */}
             <div className="mb-2 inline-flex animate-fade-in-up items-center gap-2 rounded-full bg-yellow-400/10 px-3 py-1 backdrop-blur-sm">
               <Sparkles className="h-3 w-3 animate-pulse text-yellow-400" />
@@ -110,7 +110,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
             {/* Main Title with Typing Effect - No bottom margin */}
             <div className="relative">
-              <h1 className="whitespace-nowrap text-2xl font-black leading-tight tracking-wider min-[400px]:text-3xl sm:text-5xl md:text-6xl xl:text-7xl 2xl:text-8xl">
+              <h1 className="whitespace-nowrap text-2xl font-black leading-tight tracking-wider min-[400px]:text-3xl sm:text-5xl md:text-6xl 2xl:text-8xl">
                 {displayText.split('').map((char, index) => (
                   <span
                     key={index}
@@ -136,7 +136,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
             <div className="mt-0 h-1 w-0 animate-expand-width rounded-full bg-gradient-to-r from-yellow-400 via-yellow-300 to-amber-400" />
 
             {/* Subtitle with Animated Icons */}
-            <div className="flex items-center justify-center gap-2 pt-3 text-sm font-medium text-white/70 md:justify-start animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
+            <div className="flex items-center justify-center gap-2 pt-3 text-sm font-medium text-white/70 xl:justify-start animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
               <Zap className="h-4 w-4 text-yellow-400 animate-pulse" />
               <span>Track. Perform. Excel.</span>
               <Zap className="h-4 w-4 text-yellow-400 animate-pulse" />

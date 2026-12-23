@@ -463,7 +463,7 @@ export default function TodayCases() {
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-purple-600 sm:text-sm">Total AFYC</p>
-                  <p className="break-words text-xl font-bold text-purple-900 sm:text-2xl">{formatAFYC(totalPremium)}</p>
+                  <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl lg:text-lg xl:text-2xl">{formatAFYC(totalPremium)}</p>
                   <p className="text-xs text-purple-500 mt-1">Today's value</p>
                 </div>
                 <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-purple-100 sm:flex">
@@ -507,7 +507,7 @@ export default function TodayCases() {
             <CardContent className="p-4 sm:p-6">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-rose-600 sm:text-sm">Declined/Cancelled</p>
+                  <p className="text-xs font-medium text-rose-600 sm:text-sm">Declined / Cancelled</p>
                   <p className="text-2xl font-bold text-rose-900 sm:text-3xl">{counts.declined}</p>
                   <p className="text-xs text-rose-500 mt-1">Cases</p>
                 </div>
@@ -583,7 +583,7 @@ export default function TodayCases() {
             ) : (
               <>
                 <div className="overflow-x-auto">
-                  <Table className="min-w-[860px]">
+                  <Table className="min-w-[620px] md:min-w-[860px]">
                     <TableHeader>
                       <TableRow className="bg-slate-50/50">
                         <TableHead className="font-bold">Submission Date</TableHead>
@@ -592,9 +592,9 @@ export default function TodayCases() {
                         <TableHead className="font-bold">Agent Name</TableHead>
                         <TableHead className="font-bold">Product</TableHead>
                         <TableHead className="text-right font-bold">AFYC</TableHead>
-                        <TableHead className="font-bold">Frequency</TableHead>
+                        <TableHead className="hidden font-bold md:table-cell">Frequency</TableHead>
                         <TableHead className="font-bold">Status</TableHead>
-                        <TableHead className="font-bold">Enforce Date</TableHead>
+                        <TableHead className="hidden font-bold md:table-cell">Enforce Date</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -617,14 +617,14 @@ export default function TodayCases() {
                               </span>
                             </TableCell>
                           )}
-                          <TableCell className="font-medium">{item.client_name || "-"}</TableCell>
+                          <TableCell className="min-w-[140px] font-medium">{item.client_name || "-"}</TableCell>
                           <TableCell className="text-muted-foreground text-xs">
                             {item.product_type || "N/A"}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right font-bold">
                             {formatAFYC(item.premium)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="hidden md:table-cell">
                             {item.payment_frequency ? (
                               <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
                                 <CreditCard className="h-3 w-3 mr-1" />
@@ -637,7 +637,7 @@ export default function TodayCases() {
                           <TableCell>
                             <StatusBadge status={item.status} />
                           </TableCell>
-                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                          <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
                             {formatDisplayDate(item.enforce_date)}
                           </TableCell>
                         </TableRow>

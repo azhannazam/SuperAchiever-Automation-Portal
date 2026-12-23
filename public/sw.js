@@ -8,6 +8,15 @@
  */
 const VERSION = "sa-v1";
 const SHELL = "/index.html";
+// Each release adds new file names, so keep only the most recent build files.
+const MAX_ENTRIES = 120;
+
+async function trim(cache) {
+  const keys = await cache.keys();
+  for (const req of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) {
+    if (!req.url.endsWith(SHELL)) await cache.delete(req);
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.add(SHELL)).then(() => self.skipWaiting()));
@@ -42,7 +51,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
+        if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy).then(() => trim(c))); }
         return res;
       })),
     );

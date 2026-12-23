@@ -9,6 +9,7 @@ import { lazy, Suspense } from "react";
 import { Loader2 } from "lucide-react";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
+import { PageLoadBoundary } from "@/components/PageLoadBoundary";
 
 // Each page is loaded the first time it's opened, so the first visit downloads far less.
 const Auth = lazy(() => import("./pages/Auth"));
@@ -39,6 +40,7 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AuthProvider>
+          <PageLoadBoundary>
           <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<Index />} />
@@ -58,6 +60,7 @@ const App = () => (
             <Route path="*" element={<NotFound />} />
           </Routes>
           </Suspense>
+          </PageLoadBoundary>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>

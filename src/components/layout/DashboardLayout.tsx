@@ -152,7 +152,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                     <Calendar className="h-4 w-4" />
                     <span>Today's Cases</span>
                   </div>
-                  <Badge variant="outline" className="text-[8px] px-1.5 py-0 bg-green-500/10 text-green-600 border-green-200">
+                  <Badge variant="outline" className="px-1.5 py-0 text-[10px] bg-green-500/15 text-green-300 border-green-400/40">
                     Daily
                   </Badge>
                 </Link>
@@ -170,7 +170,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                     <Archive className="h-4 w-4" />
                     <span>All Cases</span>
                   </div>
-                  <Badge variant="outline" className="text-[8px] px-1.5 py-0 bg-slate-500/10 text-slate-600 border-slate-200">
+                  <Badge variant="outline" className="px-1.5 py-0 text-[10px] bg-white/10 text-sidebar-foreground/80 border-white/20">
                     Archive
                   </Badge>
                 </Link>

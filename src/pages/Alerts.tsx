@@ -319,7 +319,7 @@ export default function Alerts() {
                 </div>
                 <div className="min-w-0">
                   <p className={cn("text-2xl font-bold sm:text-3xl", STAT_TONES[stat.tone].value)}>{stat.value}</p>
-                  <p className={cn("text-[10px] font-bold uppercase tracking-wider leading-tight", STAT_TONES[stat.tone].label)}>{stat.label}</p>
+                  <p className={cn("text-xs font-semibold uppercase tracking-wide leading-tight", STAT_TONES[stat.tone].label)}>{stat.label}</p>
                 </div>
               </CardContent>
             </Card>
@@ -436,7 +436,7 @@ export default function Alerts() {
                                 isWarning ? 'bg-amber-100 text-amber-700' : 
                                 'bg-slate-100 text-slate-600'
                               )}>
-                                {daysPending === null ? "-" : daysPending} Days {isAdmin ? 'Pending' : 'Ago'}
+                                {daysPending === null ? "-" : daysPending} {daysPending === 1 ? "Day" : "Days"} {isAdmin ? 'Pending' : 'Ago'}
                               </Badge>
                               {isAdmin && (
                                 <Badge className="bg-amber-100 text-amber-700 text-[10px] font-bold uppercase px-2 py-0.5">

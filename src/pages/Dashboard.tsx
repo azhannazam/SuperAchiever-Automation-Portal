@@ -452,11 +452,11 @@ export default function Dashboard() {
           <div className="flex items-center gap-2">
             {styles.icon}
             <Badge className={styles.badge}>
-              {daysPending} days pending
+              {daysPending} {daysPending === 1 ? "day" : "days"} pending
             </Badge>
           </div>
           {isUrgent && (
-            <Badge className="bg-red-500 text-white text-[8px] font-black uppercase px-1.5 py-0.5">
+            <Badge className="bg-red-500 text-white text-[10px] font-bold uppercase px-1.5 py-0.5">
               URGENT
             </Badge>
           )}

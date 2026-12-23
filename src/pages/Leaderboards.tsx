@@ -974,7 +974,7 @@ export default function Leaderboards() {
                           {agent.recruited_by && (
                             <div className="flex items-center gap-1 mt-1">
                               <UserPlus className="h-2 w-2 text-emerald-500" />
-                              <p className="text-[8px] text-emerald-600">Recruited by: {agent.recruited_by}</p>
+                              <p className="text-[11px] text-emerald-600">Recruited by: {agent.recruited_by}</p>
                             </div>
                           )}
                         </div>

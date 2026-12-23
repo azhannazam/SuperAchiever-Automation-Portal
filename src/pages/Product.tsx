@@ -371,10 +371,10 @@ export default function ProductInformation() {
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 space-y-2">
                   <div className="flex items-center gap-3">
-                    <div className="rounded-xl bg-primary/20 p-2">
-                      <FolderOpen className="h-6 w-6 text-primary" />
+                    <div className="rounded-xl bg-white/10 p-2">
+                      <FolderOpen className="h-6 w-6 text-white" />
                     </div>
-                    <Badge className="rounded-full border-primary/30 bg-primary/20 text-primary">
+                    <Badge className="rounded-full border-white/20 bg-white/10 text-white">
                       <Sparkles className="h-3 w-3 mr-1" />
                       {Object.keys(PRODUCTS).reduce((acc, cat) => acc + PRODUCTS[cat as keyof typeof PRODUCTS].length, 0)} Products
                     </Badge>

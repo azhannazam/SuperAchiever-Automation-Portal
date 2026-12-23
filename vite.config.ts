@@ -16,13 +16,17 @@ export default defineConfig(({ mode }) => ({
   build: {
     rollupOptions: {
       output: {
-        // Big libraries get their own files so the browser can cache them between releases.
-        manualChunks: {
-          react: ["react", "react-dom", "react-router-dom"],
-          supabase: ["@supabase/supabase-js"],
-          charts: ["recharts"],
-          motion: ["framer-motion"],
-          xlsx: ["xlsx"],
+        // Only the libraries themselves go in these files; small shared helpers stay with
+        // the code that uses them, so the first page doesn't pull in charts or animation.
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          const pkg = id.split("node_modules/").pop()!.split("/").slice(0, id.includes("node_modules/@") ? 2 : 1).join("/");
+          if (["react", "react-dom", "react-router", "react-router-dom", "scheduler", "@remix-run/router", "clsx", "tailwind-merge"].includes(pkg)) return "react";
+          if (pkg.startsWith("@supabase/")) return "supabase";
+          if (pkg === "recharts" || pkg.startsWith("d3-") || pkg === "victory-vendor") return "charts";
+          if (pkg === "framer-motion" || pkg.startsWith("motion-")) return "motion";
+          if (pkg === "xlsx") return "xlsx";
+          return undefined;
         },
       },
     },
