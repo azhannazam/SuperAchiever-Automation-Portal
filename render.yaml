@@ -1,0 +1,26 @@
+# Render Blueprint for the upload backend (free plan).
+# Render -> New -> Blueprint -> pick this repo. Fill the "sync: false" values when asked.
+services:
+  - type: web
+    name: superachiever-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: python_engine
+    buildCommand: pip install -r requirements.txt
+    # ONE worker: the import lock and job status live in this process.
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Free instances have 512 MB of memory; keep uploads modest.
+      - key: MAX_UPLOAD_MB
+        value: "25"

@@ -1,0 +1,37 @@
+# Free Supabase projects pause after a week without activity, and free Render
+# services sleep when idle. This pings both every two days.
+# Repository settings -> Secrets and variables -> Actions:
+#   BACKEND_URL        e.g. https://superachiever-api.onrender.com
+#   SUPABASE_URL       e.g. https://<project>.supabase.co
+#   SUPABASE_ANON_KEY  the project's publishable (anon) key
+name: keep-alive
+
+on:
+  schedule:
+    - cron: "17 1 */2 * *"   # 09:17 Malaysia time, every second day
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake the backend (its health check also queries Supabase)
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+        run: |
+          if [ -z "$BACKEND_URL" ]; then echo "BACKEND_URL not set, skipping"; exit 0; fi
+          # A sleeping free instance can take about a minute to start.
+          curl --fail --silent --show-error --retry 5 --retry-delay 20 --retry-all-errors --max-time 90 "$BACKEND_URL/api/health"
+      - name: Touch the Supabase database directly
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then echo "Supabase secrets not set, skipping"; exit 0; fi
+          # check_agent_signup is the one function open to signed-out visitors; it only returns true/false.
+          curl --fail --silent --show-error --max-time 30 -X POST "$SUPABASE_URL/rest/v1/rpc/check_agent_signup" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" \
+            -d '{"p_agent_code":"KEEPALIVE","p_email":"keepalive@example.com"}'
