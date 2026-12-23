@@ -31,8 +31,14 @@ describe("password recovery", () => {
     expect(isRecovery()).toBe(false);
   });
 
-  it("shows the form after a reset link", () => {
+  it("ignores a hand-typed recovery hash without a token", () => {
     window.history.replaceState(null, "", "/reset-password#type=recovery");
+    captureRecoveryFromUrl();
+    expect(isRecovery()).toBe(false);
+  });
+
+  it("shows the form after a reset link", () => {
+    window.history.replaceState(null, "", "/reset-password#access_token=x&type=recovery");
     captureRecoveryFromUrl();
     auth.user = { id: "u1" };
     renderPage();

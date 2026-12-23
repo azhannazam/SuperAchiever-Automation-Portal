@@ -230,7 +230,12 @@ export default function ProductInformation() {
         throw new Error(`Please choose a ${allowed.map((e) => "." + e).join(" or ")} file.`);
       }
       const filePath = `${activeCategory}/${key}.${fileExt}`;
-      const { error: uploadError } = await supabase.storage.from(BUCKET).upload(filePath, file, { upsert: true });
+      const { error: uploadError } = await supabase.storage.from(BUCKET).upload(filePath, file, {
+        upsert: true,
+        // Some devices report no type for .pptx; the bucket only accepts these two.
+        contentType: fileExt === "pdf" ? "application/pdf"
+          : "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      });
       if (uploadError) throw uploadError;
       // Remove an older copy with a different extension so only one version is offered.
       const old = assets[key];

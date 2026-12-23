@@ -20,10 +20,13 @@ export function AgentLinkCard() {
     if (!code.trim() || !email.trim()) return toast.error("Enter both the agent code and the login email.");
     setBusy("link");
     let result = await adminLinkAgent(code, email);
-    if (!result.ok && result.alreadyLinked &&
-        window.confirm(`Agent ${code.trim().toUpperCase()} is already linked to another login. Move it to ${email.trim()}? ` +
+    if (!result.ok && result.alreadyLinked) {
+      if (window.confirm(`Agent ${code.trim().toUpperCase()} is already linked to another login. Move it to ${email.trim()}? ` +
           "The other login will lose access to this agent's data.")) {
-      result = await adminLinkAgent(code, email, true);
+        result = await adminLinkAgent(code, email, true);
+      } else {
+        result = { ok: false, message: `Not changed: ${code.trim().toUpperCase()} stays linked to its current login.` };
+      }
     }
     setBusy(null);
     if (result.ok) {

@@ -8,8 +8,12 @@ const KEY = "sa-password-recovery";
 
 export function captureRecoveryFromUrl(): void {
   try {
-    const where = `${window.location.hash} ${window.location.search}`;
-    if (/(^|[#&?\s])type=recovery(&|$|\s)/.test(where)) sessionStorage.setItem(KEY, String(Date.now()));
+    // A real reset link carries both the recovery type and a session token. A bare
+    // "#type=recovery" typed by hand must not unlock the form for an existing session.
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    if (params.get("type") === "recovery" && params.get("access_token")) {
+      sessionStorage.setItem(KEY, String(Date.now()));
+    }
   } catch {
     /* storage unavailable: the reset page will show the "invalid link" message */
   }
