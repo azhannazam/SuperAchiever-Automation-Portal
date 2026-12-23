@@ -164,11 +164,10 @@ The contest tests check each campaign's rules at its boundary dates against the 
 - **Some campaigns can't be fully checked.**
   - Grow Big's growth target needs 2025 figures, which are not in the data.
   - AIT Summit and AIT Star have no memo yet.
-  - Recruit counts for leader tiers use the leader's own introductions.
 - **The free importer sleeps.** On Render's free plan it stops after 15 minutes without use, so the first upload after that waits about a minute. Uploads are limited to 100 MB; for a larger report, save it as .xlsb.
 - **Agents can see every agent's name, code and rank,** because rankings need them. Emails are hidden from agents.
 - The free Supabase project pauses after a week without activity. The keep-alive job prevents this, but GitHub switches it off after 60 days without commits.
 
 ---
 
-All rights reserved. No licence has been chosen for this code yet.
+Released under the [MIT Licence](LICENSE).

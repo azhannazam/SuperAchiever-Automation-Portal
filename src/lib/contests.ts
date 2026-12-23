@@ -282,7 +282,11 @@ export class ContestData {
     return members.reduce((s, m) => s + this.inforceAfyc(m.agent_code, r), 0);
   }
 
-  /** New recruits introduced by `code`, appointed in `r` and still in service. */
+  /**
+   * New recruits introduced by `code`, appointed in `r` and still in service.
+   * Owner's decision (Dec 2026): leader tiers count only the leader's own
+   * introductions, not everyone who joined their agency.
+   */
   recruits(code: string, r: Range): ContestProfile[] {
     const me = this.profile(code);
     if (!me) return [];
