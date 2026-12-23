@@ -66,3 +66,30 @@ def test_every_api_route_except_health_is_protected():
 def test_cors_rejects_unknown_origin(client):
     r = client.options("/api/history", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
     assert "access-control-allow-origin" not in {k.lower() for k in r.headers}
+
+
+def test_upload_refused_before_body_is_read(client, monkeypatch):
+    # The route handler (which reads the form) must never run for a signed-out caller.
+    ran = []
+    monkeypatch.setattr(api, "save_upload", lambda *a, **k: ran.append(1))
+    r = client.post("/api/process-report-316", files={"file": ("r.xlsx", b"x" * 2048)})
+    assert r.status_code == 401
+    assert ran == []
+
+
+def test_oversized_upload_refused_up_front(client):
+    r = client.post("/api/process-report-316", content=b"",
+                    headers={"Authorization": "Bearer admin-token",
+                             "Content-Length": str(api.MAX_FILE_SIZE + 5 * 1024 * 1024)})
+    assert r.status_code == 413
+
+
+def test_gate_errors_carry_cors_headers(client):
+    r = client.get("/api/history", headers={"Origin": "http://localhost:8080"})
+    assert r.status_code == 401
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:8080"
+
+
+def test_api_docs_hidden_by_default(client):
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404

@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import Callable, Dict, Optional
 
 import aiofiles
-from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
-from auth import require_admin
+from auth import auth_disabled, require_admin
 from database import count_rows, fetch_all, require_client
 from excel_bot import ImportFailed, process_report_316
 from history_store import HistoryStore
@@ -52,7 +53,35 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="SuperAchiever Data Processing API", lifespan=lifespan)
+# The interactive API docs list every route; only offer them when asked (local dev).
+_docs = os.getenv("ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes")
+app = FastAPI(title="SuperAchiever Data Processing API", lifespan=lifespan,
+              docs_url="/docs" if _docs else None, redoc_url=None,
+              openapi_url="/openapi.json" if _docs else None)
+
+if auth_disabled():
+    logger.warning("AUTH_DISABLED is on: the upload API accepts anyone. Never use this in production.")
+
+_PUBLIC_PATHS = {"/", "/api/health"}
+
+
+@app.middleware("http")
+async def admin_gate(request: Request, call_next):
+    """Refuse non-admins before an upload body is read (the route dependency alone runs
+    only after FastAPI has parsed the whole multipart form), and refuse oversized bodies
+    up front. CORS is added after this, so it wraps these responses too."""
+    path = request.url.path
+    if request.method != "OPTIONS" and path.startswith("/api") and path not in _PUBLIC_PATHS:
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_FILE_SIZE + 1024 * 1024:
+            return JSONResponse(status_code=413, content={
+                "detail": f"File too large. Maximum size is {MAX_FILE_SIZE // (1024 * 1024)}MB"})
+        try:
+            await run_in_threadpool(require_admin, request.headers.get("authorization"))
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return await call_next(request)
+
 
 # Every route except "/" and "/api/health" needs an admin's Supabase login token.
 ADMIN = Depends(require_admin)

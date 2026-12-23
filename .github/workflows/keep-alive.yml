@@ -1,5 +1,9 @@
-# Free Supabase projects pause after a week without activity, and free Render
-# services sleep when idle. This pings both every two days.
+# Free Supabase projects pause after a week without activity. This touches the
+# database every two days (through the backend's health check and directly).
+# It does not stop Render's 15-minute idle sleep; the first upload after a quiet
+# spell just waits about a minute.
+# GitHub turns scheduled workflows off after 60 days with no commits to the repo:
+# if that happens, re-enable it under Actions -> keep-alive.
 # Repository settings -> Secrets and variables -> Actions:
 #   BACKEND_URL        e.g. https://superachiever-api.onrender.com
 #   SUPABASE_URL       e.g. https://<project>.supabase.co

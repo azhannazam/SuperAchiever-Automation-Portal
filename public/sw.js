@@ -40,7 +40,9 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) caches.open(VERSION).then((c) => c.put(SHELL, res.clone()));
+          // Only an HTML page may replace the saved app shell (not a PDF opened in a tab).
+          const html = (res.headers.get("content-type") || "").includes("text/html");
+          if (res.ok && html) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(SHELL, copy)); }
           return res;
         })
         .catch(() => caches.match(SHELL).then((r) => r || Response.error())),

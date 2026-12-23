@@ -11,6 +11,10 @@ permissions:
 jobs:
   web:
     runs-on: ubuntu-latest
+    # Placeholders: tests and the build import the Supabase client, which needs a URL.
+    env:
+      VITE_SUPABASE_URL: https://example.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,9 +25,6 @@ jobs:
       - run: npx tsc --noEmit -p tsconfig.app.json
       - run: npx vitest run
       - run: npm run build
-        env:
-          VITE_SUPABASE_URL: https://example.supabase.co
-          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
 
   backend:
     runs-on: ubuntu-latest

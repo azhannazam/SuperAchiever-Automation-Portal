@@ -5,7 +5,7 @@ Three free services:
 - **Render** runs the upload backend, which reads the Excel reports.
 - **Supabase** holds the database and logins. It is already set up.
 
-A scheduled GitHub job keeps the free plans from going to sleep.
+A scheduled GitHub job keeps the free Supabase database from pausing.
 
 It takes about 20 minutes. Do the steps in this order, because each one needs an address from the step before.
 
@@ -27,6 +27,8 @@ It takes about 20 minutes. Do the steps in this order, because each one needs an
 5. Copy the service address, for example `https://superachiever-api.onrender.com`. Open `<address>/api/health` in a browser. It should show `"status":"healthy"`.
 
 On the free plan the backend falls asleep after 15 minutes with no visits. The first upload after that waits about a minute while it wakes up.
+
+Uploads can be up to 100 MB. If a very large report fails, save it as **Excel Binary (.xlsb)** in Excel and upload that instead. The file is much smaller.
 
 ## 2. Vercel: the website
 
@@ -60,11 +62,17 @@ Free Supabase projects pause after 7 days with no activity. The `keep-alive` wor
    - `SUPABASE_ANON_KEY`: the `anon` / publishable key.
 2. Open the **Actions** tab, then **keep-alive**, then **Run workflow**, to check that it passes.
 
+GitHub switches scheduled jobs off after **60 days with no commits** to the repository, and emails you before it does. If that happens, open **Actions**, then **keep-alive**, then **Enable workflow**.
+
 ## 5. Check it works
 
 - Open the Vercel address on a phone. Sign in, then add the site to your home screen.
 - As the admin, open **Reports** and upload a small report. The status should move to "Complete".
 - Sign in as an agent. **Reports** should not be available, and other agents' emails are not shown anywhere.
+
+## Preview links
+
+Vercel also makes a preview link for every branch. On those links you can sign in, but uploads are refused and email links (sign-up confirmation, password reset) open the main address. Only the main address is in `ALLOWED_ORIGINS` and the Supabase redirect list. Test uploads on the main address.
 
 ## Updating later
 

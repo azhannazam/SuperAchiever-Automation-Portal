@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 import { useState, useCallback, useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -108,7 +108,7 @@ async function downloadFile(filename: string) {
   try {
     const response = await apiFetch(`/api/download-latest/${encodeURIComponent(filename)}`);
     if (!response.ok) {
-      toast.error("File not found");
+      toast.error(await readErrorMessage(response, "File not found"));
       return;
     }
     const blob = await response.blob();
@@ -217,12 +217,8 @@ export default function Reports() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
       
-      const response = await apiFetch(`/api/health`, {
-        method: 'GET',
-        mode: 'cors',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal
-      });
+      // Public endpoint: a plain request, no login token needed.
+      const response = await fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal });
       
       clearTimeout(timeoutId);
       

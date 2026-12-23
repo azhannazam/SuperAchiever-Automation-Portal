@@ -21,6 +21,6 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
-      # Free instances have 512 MB of memory; keep uploads modest.
+      # Real Report 316 files reach ~80 MB. Rows are streamed, so memory stays low.
       - key: MAX_UPLOAD_MB
-        value: "25"
+        value: "100"
