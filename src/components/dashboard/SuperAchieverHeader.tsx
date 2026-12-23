@@ -45,7 +45,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
   }, []);
 
   return (
-    <div className="relative mb-8 overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-900 p-8 shadow-2xl">
+    <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-900 p-5 shadow-2xl sm:p-8">
       {/* Animated Background Grid */}
       <div className="absolute inset-0 opacity-50">
         <div 
@@ -110,7 +110,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
             {/* Main Title with Typing Effect - No bottom margin */}
             <div className="relative">
-              <h1 className="text-5xl font-black tracking-wider leading-tight md:text-8xl">
+              <h1 className="whitespace-nowrap text-2xl font-black leading-tight tracking-wider min-[400px]:text-3xl sm:text-5xl md:text-6xl xl:text-7xl 2xl:text-8xl">
                 {displayText.split('').map((char, index) => (
                   <span
                     key={index}
@@ -127,7 +127,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
                 ))}
                 {/* Animated Cursor - Hide when typing is complete */}
                 {!typingComplete && (
-                  <span className="inline-block h-12 w-1 animate-blink bg-yellow-400 align-middle" />
+                  <span className="inline-block h-6 w-1 animate-blink bg-yellow-400 align-middle sm:h-12" />
                 )}
               </h1>
             </div>
@@ -150,7 +150,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
               <div className="absolute -inset-0.5 rounded-full bg-gradient-to-r from-yellow-400 to-amber-500 opacity-0 blur transition duration-500 group-hover:opacity-75" />
               
               {/* Badge Content */}
-              <div className="relative flex items-center gap-3 rounded-full bg-blue-800/50 px-5 py-3 backdrop-blur-md transition-all duration-300 group-hover:scale-105 group-hover:bg-blue-800/70">
+              <div className="relative flex items-center gap-3 rounded-full bg-blue-800/50 px-4 py-2.5 backdrop-blur-md sm:px-5 sm:py-3 transition-all duration-300 group-hover:scale-105 group-hover:bg-blue-800/70">
                 <Calendar className="h-5 w-5 text-yellow-400" />
                 <div className="flex flex-col">
                   <span className="text-xs font-medium text-white/60">Last Report 316 Upload</span>
@@ -162,8 +162,8 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
         </div>
 
         {/* Where the numbers come from (factual, no fake "live" indicators) */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-4 border-t border-white/10 pt-4 md:justify-start">
-          <div className="flex items-center gap-2 rounded-full bg-white/5 px-3 py-1 backdrop-blur-sm">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-4 border-t border-white/10 pt-4 sm:mt-6 md:justify-start">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 rounded-2xl bg-white/5 px-3 py-1 text-center backdrop-blur-sm sm:rounded-full">
             <span className="text-xs text-white/60">Figures are based on the latest Report 316 upload</span>
             {!uploadText && <span className="text-xs font-semibold text-white">(no upload recorded yet)</span>}
           </div>

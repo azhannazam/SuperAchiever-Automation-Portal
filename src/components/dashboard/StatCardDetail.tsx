@@ -191,7 +191,7 @@ export function StatCardDetail({
 }: StatCardDetailProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md animate-in fade-in-0 zoom-in-95 duration-300">
+      <DialogContent className="w-[calc(100vw-2rem)] rounded-2xl animate-in fade-in-0 zoom-in-95 duration-300 sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
             <div className="h-1 w-8 rounded-full bg-gradient-to-r from-primary to-primary/40" />
@@ -218,7 +218,7 @@ export function StatCardDetail({
             <div className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/10 to-transparent" />
             
             <div className="relative z-10">
-              <p className="text-4xl font-bold text-white">
+              <p className="break-words text-3xl font-bold text-white sm:text-4xl">
                 {typeof value === 'number' ? value.toLocaleString() : value}
               </p>
               {subtitle && (
@@ -239,7 +239,7 @@ export function StatCardDetail({
               {details.map((d, i) => (
                 <div
                   key={i}
-                  className="group flex items-center justify-between rounded-lg border p-3 transition-all duration-300 hover:scale-[1.02] hover:border-primary/20 hover:bg-gradient-to-r hover:from-primary/5 hover:to-transparent"
+                  className="group flex items-center justify-between gap-3 rounded-lg border p-3 transition-all duration-300 hover:scale-[1.02] hover:border-primary/20 hover:bg-gradient-to-r hover:from-primary/5 hover:to-transparent"
                   style={{ animationDelay: `${i * 0.05}s` }}
                 >
                   <span className="text-sm text-slate-600 transition-colors duration-300 group-hover:text-slate-900">

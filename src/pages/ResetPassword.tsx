@@ -59,10 +59,13 @@ export default function ResetPassword() {
   const linkMissing = !isLoading && waited && (!user || !recovery);
 
   return (
-    <div className="min-h-dvh flex items-center justify-center p-4 bg-gradient-to-br from-blue-900 via-blue-800 to-yellow-700">
+    <div
+      className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-blue-900 via-blue-800 to-yellow-700 p-4"
+      style={{ paddingTop: "max(1rem, env(safe-area-inset-top))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+    >
       <Card className="w-full max-w-md rounded-2xl shadow-2xl">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl">Set a new password</CardTitle>
+          <CardTitle className="text-2xl font-bold">Set a new password</CardTitle>
           <CardDescription>Choose a new password for your SuperAchiever account.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -76,7 +79,7 @@ export default function ResetPassword() {
                 <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
                 This reset link is invalid or has expired. Request a new one from the sign-in page.
               </p>
-              <Button asChild className="w-full rounded-xl">
+              <Button asChild className="h-11 w-full rounded-xl">
                 <Link to="/auth">Back to sign in</Link>
               </Button>
             </div>
@@ -86,7 +89,7 @@ export default function ResetPassword() {
                 <Label htmlFor="newPassword">New password</Label>
                 <div className="relative">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                  <Input id="newPassword" type="password" autoComplete="new-password" className="pl-10 rounded-xl"
+                  <Input id="newPassword" type="password" autoComplete="new-password" className="h-11 rounded-xl pl-10"
                     value={password} onChange={(e) => setPassword(e.target.value)} />
                 </div>
               </div>
@@ -94,7 +97,7 @@ export default function ResetPassword() {
                 <Label htmlFor="confirmNewPassword">Confirm new password</Label>
                 <div className="relative">
                   <CheckCircle2 className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                  <Input id="confirmNewPassword" type="password" autoComplete="new-password" className="pl-10 rounded-xl"
+                  <Input id="confirmNewPassword" type="password" autoComplete="new-password" className="h-11 rounded-xl pl-10"
                     value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                 </div>
               </div>
@@ -103,7 +106,7 @@ export default function ResetPassword() {
                   <AlertCircle className="h-3 w-3" /> {error}
                 </p>
               )}
-              <Button type="submit" disabled={saving} className="w-full rounded-xl">
+              <Button type="submit" disabled={saving} className="h-11 w-full rounded-xl">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save new password"}
               </Button>
             </form>

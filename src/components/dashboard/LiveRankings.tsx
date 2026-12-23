@@ -97,25 +97,25 @@ function RankingList({ entries, metric, currentUserCode }: RankingListProps) {
             key={entry.agentCode}
             id={`ranking-${metric}-${entry.agentCode}`}
             className={cn(
-              "flex items-center gap-3 rounded-lg border p-3 transition-all duration-300 hover:bg-muted/50 hover:shadow-sm cursor-pointer animate-fade-in",
+              "flex items-center gap-2 rounded-xl border p-2.5 transition-all duration-300 hover:bg-muted/50 hover:shadow-sm animate-fade-in sm:gap-3 sm:p-3",
               entry.rank <= 3 && "border-yellow-200 bg-yellow-50/30",
               isCurrentUser && "ring-2 ring-primary ring-offset-2 bg-primary/5"
             )}
             style={{ animationDelay: `${i * 80}ms`, animationFillMode: "both" }}
           >
-            <div className="flex w-7 items-center justify-center">
+            <div className="flex w-6 shrink-0 items-center justify-center sm:w-7">
               {getRankIcon(entry.rank)}
             </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 text-white shadow-lg">
+            <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 text-white shadow-lg sm:flex">
               <span className="text-xs font-semibold">{entry.name.charAt(0)}</span>
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">
                 {entry.name} {isCurrentUser && <span className="text-primary text-xs ml-1">(You)</span>}
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <p className="text-xs text-muted-foreground">{entry.agentCode}</p>
-                <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">
+                <span className="truncate rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
                   {entry.rank_title}
                 </span>
               </div>
@@ -216,9 +216,9 @@ function LiveRankingSection({
   };
 
   return (
-    <Card className="shadow-soft border-none overflow-hidden">
-      <CardHeader className="flex flex-row items-center justify-between pb-2 bg-gradient-to-r from-slate-50 to-white">
-        <div className="flex flex-col">
+    <Card className="min-w-0 overflow-hidden rounded-2xl border-none shadow-soft">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 bg-gradient-to-r from-slate-50 to-white p-4 pb-2 sm:p-6 sm:pb-2">
+        <div className="flex min-w-0 flex-col">
           <CardTitle className="flex items-center gap-2 text-lg font-semibold">
             {icon}
             {title}
@@ -237,13 +237,13 @@ function LiveRankingSection({
         {currentUserCode && (
           <button
             onClick={handleJumpToUser}
-            className="text-xs bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1 rounded-full transition-colors"
+            className="min-h-9 rounded-full bg-primary/10 px-3 py-1 text-xs text-primary transition-colors hover:bg-primary/20"
           >
             Jump to Me
           </button>
         )}
       </CardHeader>
-      <CardContent className="p-6">
+      <CardContent className="p-4 sm:p-6">
         <Tabs value={activeCategory} onValueChange={(v) => setActiveCategory(v as RankCategory)}>
           <TabsList className="mb-4 grid w-full grid-cols-4 gap-2 bg-slate-100 p-1">
             {categories.map((cat) => (
@@ -291,7 +291,7 @@ export function LiveRankings({ cases, profiles, filterMode = false, selectedMont
   const filterText = monthSelected ? `${monthOptions[selectedMonth]?.label} ${selectedYear}` : null;
 
   return (
-    <div className="grid gap-6 md:grid-cols-2 lg:col-span-2">
+    <div className="grid gap-6 md:grid-cols-2 lg:col-span-2 lg:grid-cols-1 xl:grid-cols-2">
       <LiveRankingSection
         title="Rankings by AFYC"
         icon={<DollarSign className="h-5 w-5 text-emerald-500" />}

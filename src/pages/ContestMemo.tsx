@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -206,134 +208,134 @@ export default function ContestMemo() {
 
   return (
     <DashboardLayout>
-      <div className="flex flex-col lg:flex-row h-full min-h-[calc(100vh-120px)] gap-6 p-4 md:p-8 bg-slate-50/30">
-        {/* SIDEBAR NAVIGATION */}
-        <aside className="w-full lg:w-80 space-y-6">
-          <div className="space-y-2">
-            <h1 className="text-3xl font-black text-slate-900 tracking-tighter uppercase italic">
-              Contest <span className="text-blue-600">Memos</span>
-            </h1>
-            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest">Official Circulars 2026</p>
-          </div>
+      <div className="mx-auto max-w-[1400px] space-y-6">
+        <PageHeader
+          icon={BookOpen}
+          title="Contest Memos"
+          description="Official 2026 circulars. Each page is a summary; the PDF memo is the official reference."
+        />
 
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-            <Input
-              placeholder="Search memos..."
-              className="pl-10 bg-white rounded-2xl border-slate-200 shadow-sm"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
+        <div className="flex flex-col gap-6 lg:flex-row">
+          {/* Memo list: a swipeable row on phones and tablets, a side list on desktop */}
+          <aside className="w-full min-w-0 space-y-3 lg:w-80 lg:shrink-0">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input
+                placeholder="Search memos..."
+                aria-label="Search memos"
+                className="h-10 w-full pl-10"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
 
-          <nav className="space-y-2 lg:max-h-[60vh] overflow-y-auto pr-2">
-            {filteredMemos.map((memo) => {
-              const selected = activeMemo?.id === memo.id;
-              return (
-                <button
-                  key={memo.id}
-                  onClick={() => setSelectedId(memo.id)}
-                  className={`w-full flex flex-col p-4 rounded-3xl transition-all border ${
-                    selected
-                      ? "bg-slate-900 border-slate-900 text-white shadow-xl"
-                      : "bg-white border-slate-100 text-slate-600 hover:border-blue-200"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`p-2 rounded-xl ${selected ? "bg-white/10" : "bg-slate-50"}`}>{memo.icon}</div>
-                    <div className="text-left">
-                      <p className="text-xs font-black uppercase tracking-tight leading-none mb-1">{memo.title}</p>
-                      <p className={`text-[10px] font-bold ${selected ? "text-blue-400" : "text-slate-400"}`}>{memo.category}</p>
+            <nav
+              aria-label="Memos"
+              className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:max-h-[70vh] lg:flex-col lg:overflow-y-auto lg:overflow-x-visible lg:px-0 lg:pb-0"
+            >
+              {filteredMemos.map((memo) => {
+                const selected = activeMemo?.id === memo.id;
+                return (
+                  <button
+                    key={memo.id}
+                    type="button"
+                    onClick={() => setSelectedId(memo.id)}
+                    aria-current={selected ? "true" : undefined}
+                    className={cn(
+                      "flex min-h-[56px] w-64 shrink-0 items-center gap-3 rounded-2xl border p-3 text-left transition-colors lg:w-full",
+                      selected
+                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                        : "border-border bg-card hover:border-primary/40",
+                    )}
+                  >
+                    <div className={cn("shrink-0 rounded-xl p-2", selected ? "bg-white/15" : "bg-muted")}>{memo.icon}</div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold leading-tight">{memo.title}</p>
+                      <p className={cn("text-xs", selected ? "text-primary-foreground/75" : "text-muted-foreground")}>{memo.category}</p>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
-            {filteredMemos.length === 0 && (
-              <p className="text-sm text-slate-500 p-4">No memo matches "{searchTerm}".</p>
-            )}
-          </nav>
-        </aside>
+                  </button>
+                );
+              })}
+              {filteredMemos.length === 0 && (
+                <p className="p-4 text-sm text-muted-foreground">No memo matches "{searchTerm}".</p>
+              )}
+            </nav>
+          </aside>
 
-        {/* DOCUMENT CONTENT VIEWER */}
-        <main className="flex-1 min-w-0">
-          {activeMemo ? (
-            <Card className="shadow-2xl rounded-[2rem] md:rounded-[3rem] overflow-hidden bg-white flex flex-col h-full border border-slate-100">
-              <div className="p-6 md:p-12 bg-slate-50 border-b border-slate-100">
-                <div className="flex flex-col md:flex-row justify-between items-start gap-6">
-                  <div className="space-y-4 min-w-0">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Badge className="bg-blue-600 px-4 py-1 text-[10px] font-black uppercase tracking-widest">{activeMemo.ref}</Badge>
-                      <div className="flex items-center gap-1.5 text-slate-400 text-[10px] font-bold uppercase">
-                        <Clock className="w-3 h-3" /> {activeMemo.validity}
-                      </div>
-                    </div>
-                    <h2 className="text-3xl md:text-5xl font-black text-slate-900 tracking-tighter uppercase leading-none break-words">
-                      {activeMemo.title}
-                    </h2>
+          {/* Memo viewer */}
+          <section className="min-w-0 flex-1">
+            {activeMemo ? (
+              <Card className="overflow-hidden rounded-2xl">
+                <div className="space-y-4 border-b bg-muted/40 p-4 sm:p-6">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge className="rounded-full">{activeMemo.ref}</Badge>
+                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Clock className="h-3.5 w-3.5" /> {activeMemo.validity}
+                    </span>
                   </div>
+                  <h2 className="break-words text-xl font-bold tracking-tight sm:text-2xl">{activeMemo.title}</h2>
 
-                  <div className="grid grid-cols-3 md:flex gap-2 w-full md:w-auto">
-                    <Button variant="outline" onClick={handlePrint} className="rounded-2xl h-12 border-slate-200 text-xs font-bold uppercase">
-                      <Printer className="w-4 h-4 mr-2" /> Print
-                    </Button>
-                    <Button asChild variant="outline" className="rounded-2xl h-12 border-slate-200 text-xs font-bold uppercase">
+                  {/* Phones and tablets can't show the PDF inline reliably, so these come first and stay large. */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:flex lg:flex-wrap">
+                    <Button asChild className="h-11">
                       <a href={pdfUrl} target="_blank" rel="noopener noreferrer">
-                        <ExternalLink className="w-4 h-4 mr-2" /> Open
+                        <ExternalLink className="mr-2 h-4 w-4" /> Open PDF
                       </a>
                     </Button>
-                    <Button asChild className="rounded-2xl h-12 bg-slate-900 hover:bg-slate-800 font-black text-xs uppercase shadow-lg">
+                    <Button asChild variant="outline" className="h-11">
                       <a href={pdfUrl} download={fileName}>
-                        <Download className="w-4 h-4 mr-2" /> PDF
+                        <Download className="mr-2 h-4 w-4" /> Download
                       </a>
+                    </Button>
+                    <Button variant="outline" onClick={handlePrint} className="h-11">
+                      <Printer className="mr-2 h-4 w-4" /> Print
                     </Button>
                   </div>
                 </div>
-              </div>
 
-              <CardContent className="p-6 md:p-12 space-y-10">
-                <div className="max-w-4xl space-y-8">
-                  <section className="space-y-4">
-                    <div className="flex items-center gap-2 text-blue-600">
-                      <BookOpen className="w-5 h-5" />
-                      <h3 className="text-xs font-black uppercase tracking-[0.2em]">Summary</h3>
-                    </div>
-                    <p className="text-lg md:text-xl text-slate-700 leading-relaxed font-medium border-l-4 border-slate-200 pl-6">
+                <CardContent className="space-y-6 p-4 sm:p-6">
+                  <section className="space-y-2">
+                    <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Summary</p>
+                    <p className="border-l-4 border-primary/30 pl-4 text-base leading-relaxed text-foreground/90">
                       {activeMemo.overview}
                     </p>
-                    <p className="text-xs text-slate-400">This page is a summary. The PDF memo is the official reference.</p>
                   </section>
 
                   <div className="grid gap-4">
                     {activeMemo.sections.map((section, index) => (
-                      <div key={section.label} className="p-6 md:p-8 bg-slate-50/50 rounded-[2rem] border border-slate-100">
-                        <div className="flex items-start gap-5">
-                          <div className="w-10 h-10 rounded-2xl bg-white shadow-sm text-slate-900 flex items-center justify-center text-xs font-black shrink-0 border border-slate-100">
+                      <div key={section.label} className="rounded-2xl border bg-muted/30 p-4 sm:p-5">
+                        <div className="flex items-start gap-3 sm:gap-4">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-card text-xs font-semibold">
                             {index + 1}
                           </div>
-                          <div className="space-y-3 w-full pt-1">
-                            <h4 className="text-sm font-black text-slate-900 uppercase tracking-widest leading-none">{section.label}</h4>
-                            <div className="text-slate-600 leading-relaxed text-sm md:text-base">{section.content}</div>
+                          <div className="min-w-0 space-y-1.5">
+                            <h3 className="text-sm font-semibold">{section.label}</h3>
+                            <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">{section.content}</p>
                           </div>
                         </div>
                       </div>
                     ))}
                   </div>
 
-                  {/* Inline preview on larger screens (phones use Open / PDF). */}
+                  <p className="text-xs text-muted-foreground lg:hidden">
+                    To read the full memo, use Open PDF or Download above.
+                  </p>
+                  {/* Inline preview on desktop only (phone and tablet browsers often show just the first page). */}
                   <iframe
                     key={pdfUrl}
                     src={pdfUrl}
                     title={`${activeMemo.title} PDF`}
-                    className="hidden md:block w-full h-[75vh] rounded-2xl border border-slate-200"
+                    className="hidden h-[75vh] w-full rounded-2xl border lg:block"
                   />
-                </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <Card className="rounded-3xl"><CardContent className="p-10 text-center text-slate-500">No memo matches your search.</CardContent></Card>
-          )}
-        </main>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card className="rounded-2xl">
+                <CardContent className="p-8 text-center text-muted-foreground">No memo matches your search.</CardContent>
+              </Card>
+            )}
+          </section>
+        </div>
       </div>
     </DashboardLayout>
   );

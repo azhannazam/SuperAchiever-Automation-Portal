@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -279,30 +280,17 @@ export default function Alerts() {
   return (
     <DashboardLayout>
       <div className="space-y-6 animate-fade-in">
-        {/* Header with Animation */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1 animate-slide-in-right">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-amber-500/10 to-amber-500/5">
-                <Bell className="h-8 w-8 text-amber-500" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-                  {isAdmin ? "Stale Case Monitor" : "My Alerts"}
-                </h1>
-                <p className="text-muted-foreground text-sm">
-                  {isAdmin ? "Tracking cases requiring agent follow-up" : "Personal policy updates and notifications"}
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 animate-slide-in-left">
-            <Badge className="px-4 py-2 text-xs font-black bg-gradient-to-r from-slate-800 to-slate-900 text-white uppercase tracking-wider shadow-lg">
+        <PageHeader
+          title={isAdmin ? "Stale Case Monitor" : "My Alerts"}
+          icon={Bell}
+          description={isAdmin ? "Tracking cases requiring agent follow-up" : "Personal policy updates and notifications"}
+          actions={
+            <Badge variant="secondary" className="rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wider">
               <ShieldCheck className="h-3 w-3 mr-1" />
               {isAdmin ? "Admin" : "Agent"}
             </Badge>
-          </div>
-        </div>
+          }
+        />
 
         {/* --- STATS CARDS (real counts; admins: pending cases, agents: their alerts) --- */}
         <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
@@ -322,16 +310,16 @@ export default function Alerts() {
           ).map((stat, i) => (
             <Card
               key={stat.label}
-              className={cn("border-none shadow-lg animate-fade-in-up", STAT_TONES[stat.tone].card)}
+              className={cn("rounded-2xl border-none shadow-lg animate-fade-in-up", STAT_TONES[stat.tone].card)}
               style={{ animationDelay: `${i * 0.1}s` }}
             >
-              <CardContent className="flex items-center gap-4 p-5">
-                <div className={cn("rounded-xl p-3", STAT_TONES[stat.tone].iconBg)}>
-                  <stat.icon className={cn("h-6 w-6", STAT_TONES[stat.tone].icon)} />
+              <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+                <div className={cn("shrink-0 rounded-xl p-2 sm:p-3", STAT_TONES[stat.tone].iconBg)}>
+                  <stat.icon className={cn("h-5 w-5 sm:h-6 sm:w-6", STAT_TONES[stat.tone].icon)} />
                 </div>
-                <div>
-                  <p className={cn("text-2xl font-black", STAT_TONES[stat.tone].value)}>{stat.value}</p>
-                  <p className={cn("text-[10px] font-bold uppercase tracking-widest", STAT_TONES[stat.tone].label)}>{stat.label}</p>
+                <div className="min-w-0">
+                  <p className={cn("text-2xl font-bold sm:text-3xl", STAT_TONES[stat.tone].value)}>{stat.value}</p>
+                  <p className={cn("text-[10px] font-bold uppercase tracking-wider leading-tight", STAT_TONES[stat.tone].label)}>{stat.label}</p>
                 </div>
               </CardContent>
             </Card>
@@ -339,8 +327,8 @@ export default function Alerts() {
         </div>
 
         {/* --- MAIN CONTENT --- */}
-        <Card className="shadow-xl border-none overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.4s" }}>
-          <CardHeader className="bg-gradient-to-r from-slate-50 to-white pb-4">
+        <Card className="rounded-2xl shadow-xl border-none overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.4s" }}>
+          <CardHeader className="bg-muted/30 p-4 sm:p-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full sm:w-auto">
                 <TabsList className="bg-slate-100/50 p-1">
@@ -357,7 +345,7 @@ export default function Alerts() {
                 </TabsList>
               </Tabs>
               
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {!isAdmin && unreadCount > 0 && (
                   <Button 
                     variant="outline" 
@@ -382,7 +370,7 @@ export default function Alerts() {
               </div>
             </div>
           </CardHeader>
-          <CardContent className="p-6">
+          <CardContent className="p-3 sm:p-6">
             {loadingData ? (
               <div className="flex flex-col items-center justify-center py-20">
                 <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
@@ -415,20 +403,19 @@ export default function Alerts() {
                     <div 
                       key={item.id} 
                       className={cn(
-                        "group relative overflow-hidden rounded-xl border p-5 transition-all duration-500 hover:shadow-xl animate-slide-in-right",
+                        "group relative overflow-hidden rounded-xl border p-4 sm:p-5 transition-all duration-500 hover:shadow-xl animate-fade-in",
                         isCritical ? 'border-red-200 bg-gradient-to-r from-red-50/50 to-white' : 
                         isWarning ? 'border-amber-200 bg-gradient-to-r from-amber-50/50 to-white' : 
                         'border-slate-100 bg-white hover:border-primary/20',
-                        "hover:scale-[1.01]"
                       )}
                       style={{ animationDelay: `${index * 50}ms` }}
                     >
                       <div className="absolute inset-0 bg-gradient-to-r from-primary/0 via-primary/5 to-primary/0 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
                       
                       <div className="relative flex flex-col sm:flex-row sm:items-center gap-4">
-                        <div className="flex items-start gap-4 flex-1">
+                        <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-4">
                           <div className={cn(
-                            "p-3 rounded-xl transition-all duration-300 group-hover:scale-110",
+                            "shrink-0 p-2 sm:p-3 rounded-xl transition-all duration-300",
                             isCritical ? 'bg-red-100' : isWarning ? 'bg-amber-100' : 'bg-amber-50'
                           )}>
                             {isCritical ? 
@@ -439,12 +426,12 @@ export default function Alerts() {
                             }
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-3 mb-2">
-                              <p className="font-black text-base text-slate-800 uppercase tracking-tight">
+                            <div className="flex flex-wrap items-center gap-2 mb-2">
+                              <p className="break-all font-bold text-base text-slate-800">
                                 {isAdmin ? `Prop: ${item.policy_number}` : item.title}
                               </p>
                               <Badge className={cn(
-                                "text-[10px] font-black uppercase px-2 py-0.5",
+                                "text-[10px] font-bold uppercase px-2 py-0.5",
                                 isCritical ? 'bg-red-100 text-red-700' : 
                                 isWarning ? 'bg-amber-100 text-amber-700' : 
                                 'bg-slate-100 text-slate-600'
@@ -452,16 +439,16 @@ export default function Alerts() {
                                 {daysPending === null ? "-" : daysPending} Days {isAdmin ? 'Pending' : 'Ago'}
                               </Badge>
                               {isAdmin && (
-                                <Badge className="bg-amber-100 text-amber-700 text-[10px] font-black uppercase px-2 py-0.5">
+                                <Badge className="bg-amber-100 text-amber-700 text-[10px] font-bold uppercase px-2 py-0.5">
                                   {statusLabel}
                                 </Badge>
                               )}
                             </div>
                             {isAdmin ? (
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                                <div className="flex items-center gap-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-2">
                                   <span className="text-[10px] font-bold text-slate-400 uppercase">Client Name:</span>
-                                  <span className="font-medium text-slate-700">{item.client_name}</span>
+                                  <span className="min-w-0 break-words font-medium text-slate-700">{item.client_name}</span>
                                 </div>
                                 <div className="flex items-center gap-2">
                                   <span className="text-[10px] font-bold text-slate-400 uppercase">Agent Code:</span>
@@ -497,13 +484,13 @@ export default function Alerts() {
                           <Button 
                             size="sm" 
                             onClick={() => openNotifyPopup(item)} 
-                            className="font-bold gap-2 bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary shadow-lg transition-all duration-300 transform hover:scale-105 active:scale-95"
+                            className="w-full gap-2 font-semibold sm:w-auto"
                           >
                             <Send className="h-4 w-4" /> 
                             Notify Agent
                           </Button>
                         ) : (
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-end gap-2">
                             {!item.is_read && (
                               <Button 
                                 size="sm" 
@@ -537,21 +524,10 @@ export default function Alerts() {
 
         {/* --- NOTIFY DIALOG - Fixed to center on screen using portal --- */}
         <Dialog open={isNotifyOpen} onOpenChange={setIsNotifyOpen}>
-          <DialogContent 
-            className="sm:max-w-[425px] w-full max-w-[425px] bg-white shadow-xl rounded-xl animate-in zoom-in-95 fade-in-0 duration-300"
-            style={{
-              position: 'fixed',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              zIndex: 9999,
-              margin: 0,
-            }}
-          >
+          <DialogContent className="w-[calc(100vw-2rem)] rounded-2xl sm:max-w-[425px]">
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-xl">
-                <div className="h-1 w-8 rounded-full bg-gradient-to-r from-primary to-primary/40" />
-                <Send className="h-5 w-5 text-primary" />
+              <DialogTitle className="flex items-center gap-2 pr-6 text-left text-lg">
+                <Send className="h-5 w-5 shrink-0 text-primary" />
                 Notify {selectedCase?.client_name}
               </DialogTitle>
             </DialogHeader>
@@ -584,7 +560,7 @@ export default function Alerts() {
                   Words: {currentWordCount} / 50
                 </p>
                 {currentWordCount > 0 && (
-                  <Badge variant="outline" className="text-[8px]">
+                  <Badge variant="outline" className="text-[10px]">
                     {50 - currentWordCount} remaining
                   </Badge>
                 )}
@@ -598,7 +574,7 @@ export default function Alerts() {
               <Button 
                 onClick={handleSendNotification} 
                 disabled={currentWordCount > 50}
-                className="gap-2 bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary shadow-lg transition-all duration-300"
+                className="gap-2"
               >
                 <Send className="h-4 w-4" />
                 Send Notification
@@ -668,17 +644,6 @@ export default function Alerts() {
         .animate-slide-in-left {
           animation: slide-in-left 0.5s ease-out forwards;
           opacity: 0;
-        }
-        .animate-in {
-          animation: zoom-in 0.3s ease-out;
-        }
-        .zoom-in-95 {
-          transform: scale(0.95);
-          animation: zoom-in 0.3s ease-out forwards;
-        }
-        .fade-in-0 {
-          opacity: 0;
-          animation: fade-in 0.3s ease-out forwards;
         }
       `}</style>
     </DashboardLayout>

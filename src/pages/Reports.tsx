@@ -3,6 +3,7 @@ import { useState, useCallback, useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import {
   Card,
   CardContent,
@@ -36,7 +37,6 @@ import {
   Download,
   HardDrive,
   FileText,
-  Sparkles,
   TrendingUp,
   Users,
   Activity,
@@ -543,27 +543,14 @@ export default function Reports() {
 
   return (
     <DashboardLayout>
-      <div className="max-w-7xl mx-auto space-y-8 animate-fade-in">
+      <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
         
-        {/* Header with Animation */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 animate-slide-in-right">
-          <div className="space-y-1">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-primary/10 to-primary/5">
-                <Database className="h-8 w-8 text-primary" />
-              </div>
-              <div>
-                <h1 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-slate-900 to-slate-700 bg-clip-text text-transparent">
-                  Data Management Console
-                </h1>
-                <p className="text-slate-500 flex items-center gap-2">
-                  <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  Python-powered Excel processing engine
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
+        <PageHeader
+          title="Data Management Console"
+          icon={Database}
+          description="Upload Report 316 and the Master Listing, link agent logins and review upload history"
+          actions={
+          <>
             <Badge 
               variant="outline" 
               className={cn(
@@ -586,86 +573,87 @@ export default function Reports() {
               variant="outline" 
               size="sm" 
               onClick={refreshStats}
-              className="gap-2 hover:scale-105 transition-transform duration-300"
+              className="gap-2"
             >
               <RefreshCw className="h-4 w-4" />
               Refresh
             </Button>
-          </div>
-        </div>
+          </>
+          }
+        />
 
         {/* Stats Cards with Modern Design - FIXED to show Active Agents */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-          <Card className="relative overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-blue-50 to-white">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Card className="relative rounded-2xl overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-blue-50 to-white">
             <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-            <CardContent className="p-6 relative z-10">
+            <CardContent className="p-4 sm:p-6 relative z-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-blue-600 mb-1">Total Agents</p>
-                  <p className="text-4xl font-bold text-blue-900">{masterStats.totalAgents.toLocaleString()}</p>
+                  <p className="text-xs font-medium text-blue-600 mb-1 sm:text-sm">Total Agents</p>
+                  <p className="text-2xl font-bold text-blue-900 sm:text-3xl">{masterStats.totalAgents.toLocaleString()}</p>
                   <p className="text-xs text-blue-500 mt-2 flex items-center gap-1">
                     <Users className="h-3 w-3" />
                     All agents in system
                   </p>
                 </div>
-                <div className="h-12 w-12 rounded-2xl bg-blue-100 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 rounded-2xl bg-blue-100 items-center justify-center group-hover:scale-110 transition-transform duration-300">
                   <Users className="h-6 w-6 text-blue-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="relative overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.1s" }}>
+          <Card className="relative rounded-2xl overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.1s" }}>
             <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-            <CardContent className="p-6 relative z-10">
+            <CardContent className="p-4 sm:p-6 relative z-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-emerald-600 mb-1">Active Agents</p>
-                  <p className="text-4xl font-bold text-emerald-900">{masterStats.activeAgents.toLocaleString()}</p>
+                  <p className="text-xs font-medium text-emerald-600 mb-1 sm:text-sm">Active Agents</p>
+                  <p className="text-2xl font-bold text-emerald-900 sm:text-3xl">{masterStats.activeAgents.toLocaleString()}</p>
                   <p className="text-xs text-emerald-500 mt-2 flex items-center gap-1">
                     <Zap className="h-3 w-3" />
                     Currently active
                   </p>
                 </div>
-                <div className="h-12 w-12 rounded-2xl bg-emerald-100 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 rounded-2xl bg-emerald-100 items-center justify-center group-hover:scale-110 transition-transform duration-300">
                   <Zap className="h-6 w-6 text-emerald-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="relative overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-rose-50 to-white" style={{ animationDelay: "0.15s" }}>
+          <Card className="relative rounded-2xl overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-rose-50 to-white" style={{ animationDelay: "0.15s" }}>
             <div className="absolute top-0 right-0 w-32 h-32 bg-rose-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-            <CardContent className="p-6 relative z-10">
+            <CardContent className="p-4 sm:p-6 relative z-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-rose-600 mb-1">Terminated</p>
-                  <p className="text-4xl font-bold text-rose-900">{masterStats.terminatedAgents.toLocaleString()}</p>
+                  <p className="text-xs font-medium text-rose-600 mb-1 sm:text-sm">Terminated</p>
+                  <p className="text-2xl font-bold text-rose-900 sm:text-3xl">{masterStats.terminatedAgents.toLocaleString()}</p>
                   <p className="text-xs text-rose-500 mt-2 flex items-center gap-1">
                     <AlertCircle className="h-3 w-3" />
                     Inactive status
                   </p>
                 </div>
-                <div className="h-12 w-12 rounded-2xl bg-rose-100 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 rounded-2xl bg-rose-100 items-center justify-center group-hover:scale-110 transition-transform duration-300">
                   <AlertCircle className="h-6 w-6 text-rose-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="relative overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-amber-50 to-white" style={{ animationDelay: "0.2s" }}>
+          <Card className="relative rounded-2xl overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-amber-50 to-white" style={{ animationDelay: "0.2s" }}>
             <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-            <CardContent className="p-6 relative z-10">
+            <CardContent className="p-4 sm:p-6 relative z-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-amber-600 mb-1">Suspended</p>
-                  <p className="text-4xl font-bold text-amber-900">{masterStats.suspendedAgents.toLocaleString()}</p>
+                  <p className="text-xs font-medium text-amber-600 mb-1 sm:text-sm">Suspended</p>
+                  <p className="text-2xl font-bold text-amber-900 sm:text-3xl">{masterStats.suspendedAgents.toLocaleString()}</p>
                   <p className="text-xs text-amber-500 mt-2 flex items-center gap-1">
                     <Clock className="h-3 w-3" />
                     Temporary hold
                   </p>
                 </div>
-                <div className="h-12 w-12 rounded-2xl bg-amber-100 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 rounded-2xl bg-amber-100 items-center justify-center group-hover:scale-110 transition-transform duration-300">
                   <Clock className="h-6 w-6 text-amber-600" />
                 </div>
               </div>
@@ -674,39 +662,39 @@ export default function Reports() {
         </div>
 
         {/* Second row for Cases and Scripts */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Card className="relative overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-purple-50 to-white" style={{ animationDelay: "0.25s" }}>
+        <div className="grid grid-cols-2 gap-4">
+          <Card className="relative rounded-2xl overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-purple-50 to-white" style={{ animationDelay: "0.25s" }}>
             <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-            <CardContent className="p-6 relative z-10">
+            <CardContent className="p-4 sm:p-6 relative z-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-purple-600 mb-1">Total Cases</p>
-                  <p className="text-4xl font-bold text-purple-900">{masterStats.totalCases.toLocaleString()}</p>
+                  <p className="text-xs font-medium text-purple-600 mb-1 sm:text-sm">Total Cases</p>
+                  <p className="text-2xl font-bold text-purple-900 sm:text-3xl">{masterStats.totalCases.toLocaleString()}</p>
                   <p className="text-xs text-purple-500 mt-2 flex items-center gap-1">
                     <Database className="h-3 w-3" />
                     In database
                   </p>
                 </div>
-                <div className="h-12 w-12 rounded-2xl bg-purple-100 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 rounded-2xl bg-purple-100 items-center justify-center group-hover:scale-110 transition-transform duration-300">
                   <FileText className="h-6 w-6 text-purple-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="relative overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-indigo-50 to-white" style={{ animationDelay: "0.3s" }}>
+          <Card className="relative rounded-2xl overflow-hidden group hover:shadow-xl transition-all duration-500 animate-fade-in-up border-none bg-gradient-to-br from-indigo-50 to-white" style={{ animationDelay: "0.3s" }}>
             <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-            <CardContent className="p-6 relative z-10">
+            <CardContent className="p-4 sm:p-6 relative z-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-indigo-600 mb-1">Python Scripts</p>
-                  <p className="text-4xl font-bold text-indigo-900">3</p>
+                  <p className="text-xs font-medium text-indigo-600 mb-1 sm:text-sm">Python Scripts</p>
+                  <p className="text-2xl font-bold text-indigo-900 sm:text-3xl">3</p>
                   <p className="text-xs text-indigo-500 mt-2 flex items-center gap-1">
                     <Server className="h-3 w-3" />
                     Active engines
                   </p>
                 </div>
-                <div className="h-12 w-12 rounded-2xl bg-indigo-100 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 rounded-2xl bg-indigo-100 items-center justify-center group-hover:scale-110 transition-transform duration-300">
                   <Activity className="h-6 w-6 text-indigo-600" />
                 </div>
               </div>
@@ -725,28 +713,28 @@ export default function Reports() {
         )}
 
         {/* Processing Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           
           {/* Report 316 Card - Modern Design */}
-          <Card className="border-none shadow-xl overflow-hidden group hover:shadow-2xl transition-all duration-500 animate-fade-in-up">
+          <Card className="relative rounded-2xl border-none shadow-xl overflow-hidden group hover:shadow-2xl transition-all duration-500 animate-fade-in-up">
             <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-blue-500 to-blue-600" />
             <CardHeader className="bg-gradient-to-r from-blue-50/50 to-white pb-4">
-              <CardTitle className="flex items-center gap-2 text-xl">
+              <CardTitle className="flex items-center gap-2 text-lg">
                 <div className="p-2 rounded-xl bg-blue-100">
                   <FileSpreadsheet className="h-5 w-5 text-blue-600" />
                 </div>
                 Report 316 Processor
               </CardTitle>
-              <CardDescription className="flex items-center gap-2">
+              <CardDescription className="flex items-start gap-2">
                 <Zap className="h-3.5 w-3.5 text-blue-500" />
                 Filters by GAM_NAME='SuperAchiever' and syncs to Supabase
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-6 p-6">
+            <CardContent className="space-y-6 p-4 sm:p-6">
               <Label 
                 htmlFor="report-upload" 
                 className={cn(
-                  "relative border-2 border-dashed rounded-2xl p-10 text-center block cursor-pointer transition-all duration-500 group/upload",
+                  "relative border-2 border-dashed rounded-2xl p-6 sm:p-10 text-center block cursor-pointer transition-all duration-500 group/upload",
                   selectedFile ? "border-blue-500 bg-blue-50/30" : "border-slate-200 hover:border-blue-400 hover:bg-blue-50/20",
                   isProcessing && "opacity-50 cursor-not-allowed"
                 )}
@@ -761,7 +749,7 @@ export default function Reports() {
                     selectedFile ? "text-white" : "text-slate-400 group-hover/upload:text-blue-500"
                   )} />
                 </div>
-                <p className="font-semibold text-lg mb-1">
+                <p className="break-all font-semibold text-base mb-1 sm:text-lg">
                   {selectedFile ? selectedFile.name : "Upload Report 316"}
                 </p>
                 {selectedFile && (
@@ -803,9 +791,9 @@ export default function Reports() {
                 </div>
               )}
             </CardContent>
-            <CardFooter className="bg-slate-50/50 p-6">
+            <CardFooter className="bg-slate-50/50 p-4 sm:p-6">
               <Button 
-                className="w-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-[1.02] active:scale-95"
+                className="w-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 shadow-lg hover:shadow-xl transition-all duration-300"
                 onClick={processReport316} 
                 disabled={!selectedFile || isProcessing}
               >
@@ -825,25 +813,25 @@ export default function Reports() {
           </Card>
 
           {/* Master Import Card - Modern Design */}
-          <Card className="border-none shadow-xl overflow-hidden group hover:shadow-2xl transition-all duration-500 animate-fade-in-up" style={{ animationDelay: "0.15s" }}>
+          <Card className="relative rounded-2xl border-none shadow-xl overflow-hidden group hover:shadow-2xl transition-all duration-500 animate-fade-in-up" style={{ animationDelay: "0.15s" }}>
             <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-emerald-500 to-emerald-600" />
             <CardHeader className="bg-gradient-to-r from-emerald-50/50 to-white pb-4">
-              <CardTitle className="flex items-center gap-2 text-xl">
+              <CardTitle className="flex items-center gap-2 text-lg">
                 <div className="p-2 rounded-xl bg-emerald-100">
                   <Database className="h-5 w-5 text-emerald-600" />
                 </div>
                 Agent Master Importer
               </CardTitle>
-              <CardDescription className="flex items-center gap-2">
+              <CardDescription className="flex items-start gap-2">
                 <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
                 Updates profiles table from Master Listing
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-6 p-6">
+            <CardContent className="space-y-6 p-4 sm:p-6">
               <Label 
                 htmlFor="master-upload" 
                 className={cn(
-                  "relative border-2 border-dashed rounded-2xl p-10 text-center block cursor-pointer transition-all duration-500 group/upload",
+                  "relative border-2 border-dashed rounded-2xl p-6 sm:p-10 text-center block cursor-pointer transition-all duration-500 group/upload",
                   selectedMasterFile ? "border-emerald-500 bg-emerald-50/30" : "border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/20",
                   isImportingMaster && "opacity-50 cursor-not-allowed"
                 )}
@@ -858,7 +846,7 @@ export default function Reports() {
                     selectedMasterFile ? "text-white" : "text-slate-400 group-hover/upload:text-emerald-500"
                   )} />
                 </div>
-                <p className="font-semibold text-lg mb-1">
+                <p className="break-all font-semibold text-base mb-1 sm:text-lg">
                   {selectedMasterFile ? selectedMasterFile.name : "Upload Master Listing"}
                 </p>
                 {selectedMasterFile && (
@@ -879,7 +867,7 @@ export default function Reports() {
                 />
               </Label>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
                 <div className="flex items-center justify-between p-3 bg-gradient-to-r from-blue-50 to-white rounded-xl">
                   <span className="font-semibold text-blue-800 flex items-center gap-2 text-sm">
                     <Users className="h-3.5 w-3.5" />
@@ -900,9 +888,9 @@ export default function Reports() {
                 </div>
               </div>
             </CardContent>
-            <CardFooter className="bg-slate-50/50 p-6">
+            <CardFooter className="bg-slate-50/50 p-4 sm:p-6">
               <Button 
-                className="w-full bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-[1.02] active:scale-95"
+                className="w-full bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 shadow-lg hover:shadow-xl transition-all duration-300"
                 onClick={importAgentMaster} 
                 disabled={!selectedMasterFile || isImportingMaster}
               >
@@ -926,9 +914,9 @@ export default function Reports() {
         <AgentLinkCard />
 
         {/* History Section - Modern Design */}
-        <Card className="border-none shadow-xl overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.3s" }}>
-          <CardHeader className="bg-gradient-to-r from-slate-50 to-white pb-4">
-            <CardTitle className="flex items-center gap-2 text-xl">
+        <Card className="relative rounded-2xl border-none shadow-xl overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.3s" }}>
+          <CardHeader className="bg-muted/30 pb-4">
+            <CardTitle className="flex items-center gap-2 text-lg">
               <div className="p-2 rounded-xl bg-slate-100">
                 <Clock className="h-5 w-5 text-slate-600" />
               </div>
@@ -954,12 +942,12 @@ export default function Reports() {
                   {history.map((item, index) => (
                     <div 
                       key={item.id} 
-                      className="flex flex-col sm:flex-row justify-between p-5 hover:bg-slate-50 transition-all duration-300 group animate-slide-in-right"
+                      className="flex flex-col sm:flex-row justify-between gap-3 p-4 sm:p-5 hover:bg-slate-50 transition-all duration-300 group animate-fade-in"
                       style={{ animationDelay: `${index * 50}ms` }}
                     >
-                      <div className="flex items-start gap-4">
+                      <div className="flex min-w-0 items-start gap-3 sm:gap-4">
                         <div className={cn(
-                          "p-2 rounded-xl transition-all duration-300 group-hover:scale-110",
+                          "shrink-0 p-2 rounded-xl transition-all duration-300",
                           item.status === "success" ? "bg-emerald-100" : item.status === "processing" ? "bg-amber-100" : "bg-red-100"
                         )}>
                           {item.status === "success" ? (
@@ -970,8 +958,8 @@ export default function Reports() {
                             <AlertCircle className="h-5 w-5 text-red-600" />
                           )}
                         </div>
-                        <div>
-                          <p className="font-bold text-slate-800 group-hover:text-primary transition-colors">
+                        <div className="min-w-0">
+                          <p className="break-all font-bold text-slate-800 group-hover:text-primary transition-colors">
                             {item.fileName}
                           </p>
                           <div className="flex flex-wrap items-center gap-3 mt-1">
@@ -988,7 +976,7 @@ export default function Reports() {
                           </div>
                         </div>
                       </div>
-                      <div className="text-left sm:text-right mt-3 sm:mt-0">
+                      <div className="shrink-0 pl-11 text-left sm:pl-0 sm:text-right">
                         <Badge 
                           className={cn(
                             "px-3 py-1 text-xs font-bold",

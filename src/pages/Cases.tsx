@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,6 @@ import {
   ChevronDown,
   CreditCard,
   FileSpreadsheet,
-  Sparkles,
   TrendingUp,
   Database as DatabaseIcon,
   Clock,
@@ -538,7 +538,7 @@ export default function Cases() {
   };
 
   if (isLoading) return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
+    <div className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
       <div className="text-center space-y-4 animate-fade-in">
         <div className="relative">
           <Loader2 className="h-16 w-16 animate-spin text-primary mx-auto" />
@@ -554,146 +554,134 @@ export default function Cases() {
   return (
     <DashboardLayout>
       <div className="space-y-6 animate-fade-in">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1 animate-slide-in-right">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-primary/10 to-primary/5">
-                <DatabaseIcon className="h-8 w-8 text-primary" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-                  {isAdmin ? "Global Case Management" : "My Cases"}
-                  <Sparkles className="h-4 w-4 text-primary animate-pulse" />
-                </h1>
-                <p className="text-muted-foreground text-sm">
-                  {isAdmin ? "Full archive of all cases with advanced filtering" : "Your case history"}
-                </p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-2 animate-slide-in-left">
-            <Button 
-              variant="outline" 
-              size="sm"
-              onClick={refreshData}
-              disabled={refreshing}
-              className="gap-2"
-            >
-              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
-              Refresh
-            </Button>
-            {filteredCases.length > 0 && (
-              <>
-                <Button
-                  onClick={handleExportStyledExcel}
-                  disabled={exporting}
-                  className="gap-2 bg-gradient-to-r from-emerald-500 to-green-500 hover:from-emerald-600 hover:to-green-600 shadow-lg transition-all duration-300 transform hover:scale-105 active:scale-95"
-                >
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileSpreadsheet className="h-4 w-4" />
-                  )}
-                  Export Excel
-                </Button>
-                <Button
-                  onClick={handleExportCSV}
-                  variant="outline"
-                  className="gap-2"
-                >
-                  <Download className="h-4 w-4" />
-                  CSV
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+        <PageHeader
+          title={isAdmin ? "Global Case Management" : "My Cases"}
+          description={isAdmin ? "Full archive of all cases with advanced filtering" : "Your case history"}
+          icon={DatabaseIcon}
+          actions={
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={refreshData}
+                disabled={refreshing}
+                className="h-10 gap-2 sm:h-9"
+              >
+                <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
+                Refresh
+              </Button>
+              {filteredCases.length > 0 && (
+                <>
+                  <Button
+                    onClick={handleExportStyledExcel}
+                    disabled={exporting}
+                    className="h-10 gap-2 bg-gradient-to-r from-emerald-500 to-green-500 shadow-lg transition-all duration-300 hover:from-emerald-600 hover:to-green-600 active:scale-95"
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FileSpreadsheet className="h-4 w-4" />
+                    )}
+                    Export Excel
+                  </Button>
+                  <Button
+                    onClick={handleExportCSV}
+                    variant="outline"
+                    className="h-10 gap-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    CSV
+                  </Button>
+                </>
+              )}
+            </>
+          }
+        />
 
         {/* Stats Cards - Now showing accurate counts from all cases */}
-        <div className={cn("grid gap-4", counts.other > 0 ? "md:grid-cols-6" : "md:grid-cols-5")}>
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-blue-50 to-white">
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-blue-100 p-3">
+        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")}>
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-blue-50 to-white">
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-blue-100 p-3 sm:block">
                 <DatabaseIcon className="h-6 w-6 text-blue-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-blue-900">{counts.total.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest">Total Cases</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-blue-900 sm:text-2xl">{counts.total.toLocaleString()}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-blue-500">Total Cases</p>
               </div>
             </CardContent>
           </Card>
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.1s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-emerald-100 p-3">
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.1s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-emerald-100 p-3 sm:block">
                 <CheckCircle2 className="h-6 w-6 text-emerald-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-emerald-900">{counts.approved.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-emerald-500 uppercase tracking-widest">Approved/Inforce</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-emerald-900 sm:text-2xl">{counts.approved.toLocaleString()}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-500">Approved/Inforce</p>
               </div>
             </CardContent>
           </Card>
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-amber-50 to-white" style={{ animationDelay: "0.2s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-amber-100 p-3">
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-amber-50 to-white" style={{ animationDelay: "0.2s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-amber-100 p-3 sm:block">
                 <Clock className="h-6 w-6 text-amber-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-amber-900">{counts.pending.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest">Pending (incl. Postponed)</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-amber-900 sm:text-2xl">{counts.pending.toLocaleString()}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-500">Pending (incl. Postponed)</p>
               </div>
             </CardContent>
           </Card>
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-rose-50 to-white" style={{ animationDelay: "0.3s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-rose-100 p-3">
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-rose-50 to-white" style={{ animationDelay: "0.3s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-rose-100 p-3 sm:block">
                 <Ban className="h-6 w-6 text-rose-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-rose-900">{counts.declined.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-rose-500 uppercase tracking-widest">Declined/Cancelled</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-rose-900 sm:text-2xl">{counts.declined.toLocaleString()}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-rose-500">Declined/Cancelled</p>
               </div>
             </CardContent>
           </Card>
 
           {counts.other > 0 && (
-            <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-slate-50 to-white" style={{ animationDelay: "0.35s" }}>
-              <CardContent className="flex items-center gap-4 p-5">
-                <div className="rounded-xl bg-slate-100 p-3">
+            <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-slate-50 to-white" style={{ animationDelay: "0.35s" }}>
+              <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+                <div className="hidden shrink-0 rounded-xl bg-slate-100 p-3 sm:block">
                   <HelpCircle className="h-6 w-6 text-slate-600" />
                 </div>
-                <div>
-                  <p className="text-2xl font-black text-slate-900">{counts.other.toLocaleString()}</p>
-                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Other</p>
+                <div className="min-w-0">
+                  <p className="break-words text-xl font-bold text-slate-900 sm:text-2xl">{counts.other.toLocaleString()}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Other</p>
                 </div>
               </CardContent>
             </Card>
           )}
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-purple-50 to-white" style={{ animationDelay: "0.4s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-purple-100 p-3">
+          {/* With five cards the AFYC card takes a full row on phones instead of leaving a gap. */}
+          <Card className={cn("rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-purple-50 to-white", counts.other === 0 && "col-span-2 lg:col-span-1")} style={{ animationDelay: "0.4s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-purple-100 p-3 sm:block">
                 <TrendingUp className="h-6 w-6 text-purple-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-purple-900">{formatAFYC(totalPremiumSum)}</p>
-                <p className="text-[10px] font-bold text-purple-500 uppercase tracking-widest">Total AFYC*</p>
-                <p className="text-[6px] text-purple-400 mt-0.5">*Approved + Pending + Postponed</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-purple-900 sm:text-2xl">{formatAFYC(totalPremiumSum)}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-purple-500">Total AFYC*</p>
+                <p className="mt-0.5 text-[10px] text-purple-400">*Approved + Pending + Postponed</p>
               </div>
             </CardContent>
           </Card>
         </div>
 
         {/* Search and Filter Bar */}
-        <div className="flex flex-wrap items-center gap-3 p-4 bg-gradient-to-r from-slate-50 to-white rounded-xl border animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border bg-gradient-to-r from-slate-50 to-white p-4 animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="gap-2">
+              <Button variant="outline" className="w-full gap-2 sm:w-auto">
                 <Calendar className="h-4 w-4" />
                 Date Range
                 <ChevronDown className="h-4 w-4" />
@@ -713,13 +701,13 @@ export default function Cases() {
 
           <Popover open={fromCalendarOpen} onOpenChange={setFromCalendarOpen}>
             <PopoverTrigger asChild>
-              <div className="relative">
+              <div className="relative w-[calc(50%-0.375rem)] sm:w-auto">
                 <Input
                   placeholder="From"
                   value={dateInputs.from}
                   onChange={(e) => handleDateInputChange('from', e.target.value)}
                   onBlur={() => handleDateInputBlur('from')}
-                  className="w-32 pr-8"
+                  className="w-full pr-8 sm:w-32"
                 />
                 <Calendar className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               </div>
@@ -736,13 +724,13 @@ export default function Cases() {
 
           <Popover open={toCalendarOpen} onOpenChange={setToCalendarOpen}>
             <PopoverTrigger asChild>
-              <div className="relative">
+              <div className="relative w-[calc(50%-0.375rem)] sm:w-auto">
                 <Input
                   placeholder="To"
                   value={dateInputs.to}
                   onChange={(e) => handleDateInputChange('to', e.target.value)}
                   onBlur={() => handleDateInputBlur('to')}
-                  className="w-32 pr-8"
+                  className="w-full pr-8 sm:w-32"
                 />
                 <Calendar className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               </div>
@@ -762,13 +750,14 @@ export default function Cases() {
               variant="ghost"
               size="sm"
               onClick={() => updateFilters({ dateRange: { from: null, to: null }, datePreset: "any" })}
-              className="h-8 w-8"
+              className="h-10 w-10"
+              aria-label="Clear dates"
             >
               <X className="h-4 w-4" />
             </Button>
           )}
 
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full sm:w-auto sm:min-w-[200px] sm:flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input 
               placeholder="Search by Policy, Client, or Agent ID..." 
@@ -779,7 +768,7 @@ export default function Cases() {
           </div>
 
           <Select value={filters.status} onValueChange={(value) => updateFilters({ status: value })}>
-            <SelectTrigger className="w-36">
+            <SelectTrigger className="w-[calc(50%-0.375rem)] sm:w-36" aria-label="Status">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -794,7 +783,7 @@ export default function Cases() {
           </Select>
 
           <Select value={filters.paymentFrequency} onValueChange={(value) => updateFilters({ paymentFrequency: value })}>
-            <SelectTrigger className="w-36">
+            <SelectTrigger className="w-[calc(50%-0.375rem)] sm:w-36" aria-label="Payment frequency">
               <SelectValue placeholder="Payment Frequency" />
             </SelectTrigger>
             <SelectContent>
@@ -815,8 +804,8 @@ export default function Cases() {
         </div>
 
         {/* Results Summary */}
-        <div className="flex justify-between items-center animate-fade-in-up" style={{ animationDelay: "0.6s" }}>
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 animate-fade-in-up" style={{ animationDelay: "0.6s" }}>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Badge variant="outline" className="px-3 py-1 text-sm font-bold">
               <FileText className="h-3 w-3 mr-1" />
               {displayCases.length} of {filteredCases.length} cases
@@ -825,7 +814,7 @@ export default function Cases() {
               <TrendingUp className="h-3 w-3 mr-1" />
               {formatAFYC(totalPremiumSum)}
             </Badge>
-            <Badge variant="outline" className="px-3 py-1 text-[8px] font-bold bg-purple-50 text-purple-600 border-purple-200">
+            <Badge variant="outline" className="border-purple-200 bg-purple-50 px-3 py-1 text-[10px] font-bold text-purple-600">
               *AFYC includes Approved + Pending + Postponed only
             </Badge>
           </div>
@@ -838,7 +827,7 @@ export default function Cases() {
         </div>
 
         {/* Cases Table */}
-        <Card className="border-none shadow-xl overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.7s" }}>
+        <Card className="overflow-hidden rounded-2xl border-none shadow-xl animate-fade-in-up" style={{ animationDelay: "0.7s" }}>
           <CardContent className="p-0">
             {loading ? (
               <div className="py-20 text-center">
@@ -862,7 +851,7 @@ export default function Cases() {
             ) : (
               <>
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="min-w-[860px]">
                     <TableHeader>
                       <TableRow className="bg-gradient-to-r from-slate-50 to-white">
                         <TableHead className="font-bold">Submission Date</TableHead>
@@ -871,7 +860,7 @@ export default function Cases() {
                         <TableHead className="font-bold">Agent Name</TableHead>
                         <TableHead className="font-bold">Product</TableHead>
                         <TableHead className="text-right font-bold">AFYC</TableHead>
-                        <TableHead className="font-bold">Payment Frequency</TableHead>
+                        <TableHead className="font-bold">Frequency</TableHead>
                         <TableHead className="font-bold">Status</TableHead>
                         <TableHead className="font-bold">Enforce Date</TableHead>
                       </TableRow>
@@ -880,10 +869,10 @@ export default function Cases() {
                       {displayCases.map((item, index) => (
                         <TableRow 
                           key={item.id} 
-                          className="hover:bg-slate-50/50 transition-colors group animate-slide-in-right"
+                          className="group transition-colors hover:bg-slate-50/50 animate-fade-in"
                           style={{ animationDelay: `${Math.min(index, 10) * 20}ms` }}
                         >
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {formatDisplayDate(item.submission_date_timestamp)}
                           </TableCell>
                           <TableCell className="font-mono text-xs font-bold">
@@ -900,7 +889,7 @@ export default function Cases() {
                           <TableCell className="text-muted-foreground text-xs">
                             {item.product_type || "N/A"}
                           </TableCell>
-                          <TableCell className="text-right font-bold">
+                          <TableCell className="whitespace-nowrap text-right font-bold">
                             {formatAFYC(item.premium)}
                           </TableCell>
                           <TableCell>
@@ -916,7 +905,7 @@ export default function Cases() {
                           <TableCell>
                             <StatusBadge status={item.status} />
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {formatDisplayDate(item.enforce_date)}
                           </TableCell>
                         </TableRow>

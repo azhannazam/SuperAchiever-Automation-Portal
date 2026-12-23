@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -550,58 +551,39 @@ export default function Leaderboards() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              <Trophy className="h-7 w-7 text-yellow-500" />
-              Leaderboards
-            </h1>
-            <p className="text-muted-foreground">Rankings from the latest uploaded cases, with production credited up the hierarchy</p>
-          </div>
-          <div className="flex items-center gap-2">
-            {currentUserCode && (
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={scrollToUser}
-                className="flex items-center gap-2 border-primary/20 hover:bg-primary/5"
-              >
-                <UserCircle className="h-4 w-4 text-primary" />
-                Jump to Me
-              </Button>
-            )}
-            {isAdmin && currentData.length > 0 && (
-              <>
-                <Button 
-                  onClick={handleExportStyledExcel} 
-                  disabled={exporting}
-                  className="flex gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 shadow-lg transition-all duration-300"
-                >
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileSpreadsheet className="h-4 w-4" />
-                  )} 
-                  Export Excel
+        <PageHeader
+          title="Leaderboards"
+          icon={Trophy}
+          description="Rankings from the latest uploaded cases, with production credited up the hierarchy"
+          actions={
+            <>
+              {currentUserCode && (
+                <Button variant="outline" onClick={scrollToUser} className="gap-2" aria-label="Jump to me">
+                  <UserCircle className="h-4 w-4 text-primary" />
+                  Jump to Me
                 </Button>
-                <Button 
-                  onClick={handleExportCSV} 
-                  variant="outline"
-                  className="flex gap-2"
-                >
-                  <Download className="h-4 w-4" /> 
-                  Export CSV
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+              )}
+              {isAdmin && currentData.length > 0 && (
+                <>
+                  <Button onClick={handleExportStyledExcel} disabled={exporting} className="gap-2" aria-label="Export Excel">
+                    {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                    <span className="hidden sm:inline">Export Excel</span>
+                  </Button>
+                  <Button onClick={handleExportCSV} variant="outline" className="gap-2" aria-label="Export CSV">
+                    <Download className="h-4 w-4" />
+                    <span className="hidden sm:inline">Export CSV</span>
+                  </Button>
+                </>
+              )}
+            </>
+          }
+        />
 
         <Tabs value={activeCategory} onValueChange={setActiveCategory}>
           <TabsList className="grid w-full grid-cols-4 lg:w-auto lg:inline-flex">
             {rankCategories.map((cat) => (
-              <TabsTrigger key={cat.id} value={cat.id} className="gap-2">
-                {cat.id === "GAD" ? <Building2 className="h-4 w-4" /> : <Users className="h-4 w-4" />}
+              <TabsTrigger key={cat.id} value={cat.id} className="gap-2 px-2 sm:px-3">
+                {cat.id === "GAD" ? <Building2 className="hidden h-4 w-4 sm:block" /> : <Users className="hidden h-4 w-4 sm:block" />}
                 {cat.label}
               </TabsTrigger>
             ))}
@@ -617,7 +599,7 @@ export default function Leaderboards() {
               ) : cat.id === "GAD" ? (
                 <div className="space-y-6">
                   {/* Database Statistics */}
-                  <Card className="bg-blue-50 border-blue-200">
+                  <Card className="rounded-2xl bg-blue-50 border-blue-200">
                     <CardHeader className="pb-2">
                       <CardTitle className="text-lg flex items-center gap-2 text-blue-700">
                         <Info className="h-5 w-5" />
@@ -625,7 +607,7 @@ export default function Leaderboards() {
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <div className="grid grid-cols-3 gap-4 text-sm">
+                      <div className="grid grid-cols-3 gap-2 text-xs sm:gap-4 sm:text-sm">
                         <div><p className="text-blue-600 font-medium">Total Cases</p><p className="text-xl font-bold text-blue-800">{dbStats.total}</p></div>
                         <div><p className="text-green-600 font-medium">With Premium</p><p className="text-xl font-bold text-green-800">{dbStats.withPremium}</p></div>
                         <div><p className="text-orange-600 font-medium">Zero Premium</p><p className="text-xl font-bold text-orange-800">{dbStats.withoutPremium}</p></div>
@@ -634,17 +616,17 @@ export default function Leaderboards() {
                   </Card>
 
                   {/* Total Production Card - Now only shows Approved + Pending (excludes Declined/Cancelled) */}
-                  <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20">
-                    <CardContent className="p-8">
-                      <div className="grid md:grid-cols-2 gap-8">
+                  <Card className="rounded-2xl bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20">
+                    <CardContent className="p-4 sm:p-8">
+                      <div className="grid gap-4 md:grid-cols-2 md:gap-8">
                         <div>
                           <p className="text-sm font-medium text-primary/80 mb-2">Total Group Production</p>
-                          <p className="text-4xl font-bold text-primary">{formatAFYC(totalGroupProduction)} AFYC</p>
+                          <p className="break-words text-2xl font-bold text-primary sm:text-4xl">{formatAFYC(totalGroupProduction)} AFYC</p>
                           <p className="text-sm text-muted-foreground mt-2">Across {totalGroupCases} active cases (Approved + Pending)</p>
                         </div>
                         <div>
                           <p className="text-sm font-medium text-primary/80 mb-2">Active Members</p>
-                          <p className="text-4xl font-bold text-primary">{activeMembersCount}</p>
+                          <p className="text-2xl font-bold text-primary sm:text-4xl">{activeMembersCount}</p>
                         </div>
                       </div>
                     </CardContent>
@@ -652,43 +634,43 @@ export default function Leaderboards() {
 
                   {/* Unattributed Production */}
                   {orphanedCases > 0 && (
-                    <Card className="border-2 border-orange-200 bg-orange-50/50">
+                    <Card className="rounded-2xl border-2 border-orange-200 bg-orange-50/50">
                       <CardHeader className="pb-2"><CardTitle className="text-lg flex items-center gap-2 text-orange-700"><AlertCircle className="h-5 w-5" />Unattributed Production</CardTitle></CardHeader>
-                      <CardContent><div className="flex items-center justify-between p-4 rounded-lg bg-white/50"><div><p className="text-sm font-medium text-orange-700">Cases without Agent Profiles</p><p className="text-xs text-orange-600 mt-1">These cases exist but are not linked to any agent profile</p></div><div className="text-right"><p className="text-lg font-bold text-orange-700">{formatAFYC(orphanedPremium)} AFYC</p><p className="text-xs text-orange-600">{orphanedCases} cases</p></div></div></CardContent>
+                      <CardContent><div className="flex flex-col gap-2 rounded-xl bg-white/50 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-medium text-orange-700">Cases without Agent Profiles</p><p className="text-xs text-orange-600 mt-1">These cases exist but are not linked to any agent profile</p></div><div className="sm:text-right"><p className="text-lg font-bold text-orange-700">{formatAFYC(orphanedPremium)} AFYC</p><p className="text-xs text-orange-600">{orphanedCases} cases</p></div></div></CardContent>
                     </Card>
                   )}
 
                   {/* Production Graph */}
-                  <Card>
-                    <CardHeader className="flex flex-row items-center justify-between">
+                  <Card className="rounded-2xl">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
                       <CardTitle className="text-lg">Production Trend</CardTitle>
                       <Select value={timeFilter} onValueChange={(value) => setTimeFilter(value as TimeFilter)}>
                         <SelectTrigger className="w-[120px]"><Calendar className="h-4 w-4 mr-2" /><SelectValue /></SelectTrigger>
                         <SelectContent><SelectItem value="day">Daily</SelectItem><SelectItem value="month">Monthly</SelectItem><SelectItem value="year">Yearly</SelectItem></SelectContent>
                       </Select>
                     </CardHeader>
-                    <CardContent><div className="h-[300px]"><ResponsiveContainer width="100%" height="100%"><LineChart data={productionData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip formatter={(value: number | string) => [`${formatAFYC(Number(value))} AFYC`, 'Production']} /><Legend /><Line type="monotone" dataKey="total" stroke="#8884d8" name="Total Production" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div></CardContent>
+                    <CardContent className="px-2 sm:px-6"><div className="h-64 lg:h-80"><ResponsiveContainer width="100%" height="100%"><LineChart data={productionData} margin={{ left: -12, right: 8 }}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" tick={{ fontSize: 11 }} minTickGap={12} /><YAxis tick={{ fontSize: 11 }} width={56} /><Tooltip formatter={(value: number | string) => [`${formatAFYC(Number(value))} AFYC`, 'Production']} /><Legend /><Line type="monotone" dataKey="total" stroke="#8884d8" name="Total Production" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div></CardContent>
                   </Card>
 
                   {/* AD Production List */}
-                  <Card>
+                  <Card className="rounded-2xl">
                     <CardHeader><CardTitle className="text-lg">AD Production Summary (Includes recruited AGMs + Agents)</CardTitle></CardHeader>
                     <CardContent>
                       <div className="space-y-3">
                         {adProduction.length === 0 ? <div className="text-center py-8 text-muted-foreground">No AD data available</div> : 
                           adProduction.map((ad, index) => (
-                            <div key={ad.adCode} className="flex items-center gap-4 p-4 rounded-xl border bg-card hover:bg-accent/5 cursor-pointer transition-all" onClick={() => { setSelectedAD(ad); setDialogOpen(true); }}>
-                              <div className="flex items-center justify-center w-8">{getRankIcon(index + 1)}</div>
-                              <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center font-bold text-primary">{ad.adName.charAt(0)}</div>
-                              <div className="flex-1">
-                                <p className="font-bold">{ad.adName}</p>
+                            <div key={ad.adCode} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") { setSelectedAD(ad); setDialogOpen(true); } }} className="flex items-center gap-3 p-3 sm:gap-4 sm:p-4 rounded-xl border bg-card hover:bg-accent/5 cursor-pointer transition-all" onClick={() => { setSelectedAD(ad); setDialogOpen(true); }}>
+                              <div className="flex w-8 shrink-0 items-center justify-center">{getRankIcon(index + 1)}</div>
+                              <div className="hidden h-10 w-10 shrink-0 rounded-full bg-primary/10 items-center justify-center font-bold text-primary sm:flex">{ad.adName.charAt(0)}</div>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate font-bold">{ad.adName}</p>
                                 <p className="text-xs text-muted-foreground font-mono">{ad.adCode}</p>
                               </div>
-                              <div className="text-right">
-                                <p className="text-sm font-black text-primary">{formatAFYC(ad.totalPremium)} AFYC</p>
-                                <p className="text-xs text-muted-foreground">{ad.totalCases} cases • {ad.agms.length} AGMs • {ad.agents.length} agents</p>
+                              <div className="shrink-0 text-right">
+                                <p className="text-sm font-bold text-primary">{formatAFYC(ad.totalPremium)} AFYC</p>
+                                <p className="text-xs text-muted-foreground">{ad.totalCases} cases<span className="hidden sm:inline"> • {ad.agms.length} AGMs • {ad.agents.length} agents</span></p>
                               </div>
-                              <ChevronRight className="h-5 w-5 text-muted-foreground" />
+                              <ChevronRight className="hidden h-5 w-5 shrink-0 text-muted-foreground sm:block" />
                             </div>
                           ))
                         }
@@ -699,47 +681,47 @@ export default function Leaderboards() {
               ) : cat.id === "AD" ? (
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-3">
-                    <Card className="shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
+                    <Card className="rounded-2xl shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
                       <div className="bg-primary/5 p-4 border-b"><h3 className="font-semibold text-primary">{cat.description} Rankings</h3></div>
-                      <CardContent className="p-8">
-                        <div className="flex flex-col md:flex-row items-end justify-center gap-8 mb-4">
+                      <CardContent className="p-4 sm:p-8">
+                        <div className="mb-4 flex flex-row items-end justify-center gap-3 sm:gap-8">
                           {currentData[1] && (
-                            <div className="flex flex-col items-center">
-                              <div className="w-20 h-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-xl mb-2 border-4 border-white shadow-md">
+                            <div className="flex min-w-0 flex-col items-center">
+                              <div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">
                                 {currentData[1].name.charAt(0)}
                               </div>
                               <Medal className="h-6 w-6 text-slate-400 mb-1" />
-                              <p className="font-semibold text-sm truncate max-w-[120px]">{currentData[1].name}</p>
+                              <p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[1].name}</p>
                               <p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[1].agentCode}</p>
-                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">
+                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">
                                 {formatAFYC(currentData[1].premium)} AFYC
                               </div>
                             </div>
                           )}
 
                           {currentData[0] && (
-                            <div className="flex flex-col items-center pb-6">
-                              <div className="w-28 h-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">
+                            <div className="flex min-w-0 flex-col items-center pb-6">
+                              <div className="h-20 w-20 sm:h-28 sm:w-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-2xl sm:text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">
                                 {currentData[0].name.charAt(0)}
                               </div>
-                              <Crown className="h-10 w-10 text-yellow-500 mb-1" />
-                              <p className="font-bold text-lg truncate max-w-[150px]">{currentData[0].name}</p>
+                              <Crown className="h-8 w-8 sm:h-10 sm:w-10 text-yellow-500 mb-1" />
+                              <p className="font-bold text-lg truncate max-w-[100px] sm:max-w-[150px]">{currentData[0].name}</p>
                               <p className="text-xs font-bold text-slate-400 mb-3">{currentData[0].agentCode}</p>
-                              <div className="bg-primary px-4 py-2 rounded-xl text-sm font-bold text-white shadow-lg">
+                              <div className="bg-primary px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap">
                                 {formatAFYC(currentData[0].premium)} AFYC
                               </div>
                             </div>
                           )}
 
                           {currentData[2] && (
-                            <div className="flex flex-col items-center">
-                              <div className="w-20 h-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-xl mb-2 border-4 border-white shadow-md">
+                            <div className="flex min-w-0 flex-col items-center">
+                              <div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">
                                 {currentData[2].name.charAt(0)}
                               </div>
                               <Award className="h-6 w-6 text-orange-400 mb-1" />
-                              <p className="font-semibold text-sm truncate max-w-[120px]">{currentData[2].name}</p>
+                              <p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[2].name}</p>
                               <p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[2].agentCode}</p>
-                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">
+                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">
                                 {formatAFYC(currentData[2].premium)} AFYC
                               </div>
                             </div>
@@ -749,7 +731,7 @@ export default function Leaderboards() {
                     </Card>
                   </div>
 
-                  <Card className="lg:col-span-3 shadow-soft border-none">
+                  <Card className="rounded-2xl lg:col-span-3 shadow-soft border-none">
                     <CardHeader><CardTitle className="text-lg">Full AD Leaderboard (Includes Hierarchy)</CardTitle></CardHeader>
                     <CardContent className="space-y-3">
                       {currentData.length === 0 ? (
@@ -760,15 +742,15 @@ export default function Leaderboards() {
                             id={`user-${entry.agentCode}`}
                             key={entry.agentCode}
                             className={cn(
-                              "flex items-center gap-4 rounded-xl border p-4 transition-all hover:translate-x-1 scroll-mt-20",
+                              "flex items-center gap-3 rounded-xl border p-3 sm:gap-4 sm:p-4 transition-all hover:translate-x-1 scroll-mt-20",
                               entry.isCurrentUser ? "bg-primary/10 border-primary ring-1 ring-primary/20" : "bg-card border-slate-100",
                               entry.rank <= 3 && !entry.isCurrentUser && "bg-primary/[0.02] border-primary/10"
                             )}
                           >
-                            <div className="flex items-center justify-center w-8 italic text-slate-300 font-black text-sm">
+                            <div className="flex w-7 shrink-0 items-center justify-center text-sm font-bold text-muted-foreground">
                               {entry.rank}.
                             </div>
-                            <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center font-bold text-muted-foreground">
+                            <div className="hidden h-10 w-10 shrink-0 rounded-full bg-muted items-center justify-center font-bold text-muted-foreground sm:flex">
                               {entry.name.charAt(0)}
                             </div>
                             <div className="flex-1 min-w-0">
@@ -777,11 +759,11 @@ export default function Leaderboards() {
                               </p>
                               <div className="flex items-center gap-2">
                                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">{entry.agentCode}</p>
-                                <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
+                                <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
                               </div>
                             </div>
-                            <div className="text-right">
-                              <p className="text-sm font-black">
+                            <div className="shrink-0 text-right">
+                              <p className="text-sm font-bold">
                                 {formatAFYC(entry.premium)} <span className="text-[10px] text-primary">AFYC</span>
                               </p>
                               <p className="text-[10px] text-muted-foreground font-bold uppercase">{entry.cases} cases</p>
@@ -795,46 +777,46 @@ export default function Leaderboards() {
               ) : cat.id === "AGM" ? (
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-3">
-                    <Card className="shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
+                    <Card className="rounded-2xl shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
                       <div className="bg-primary/5 p-4 border-b"><h3 className="font-semibold text-primary">{cat.description}</h3></div>
-                      <CardContent className="p-8">
-                        <div className="flex flex-col md:flex-row items-end justify-center gap-8 mb-4">
-                          {agmProductionList[1] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{agmProductionList[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(agmProductionList[1].premium)} AFYC</div></div>)}
-                          {agmProductionList[0] && (<div className="flex flex-col items-center pb-6"><div className="w-28 h-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{agmProductionList[0].name.charAt(0)}</div><Crown className="h-10 w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[150px]">{agmProductionList[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{agmProductionList[0].agentCode}</p><div className="bg-primary px-4 py-2 rounded-xl text-sm font-bold text-white shadow-lg">{formatAFYC(agmProductionList[0].premium)} AFYC</div></div>)}
-                          {agmProductionList[2] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{agmProductionList[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(agmProductionList[2].premium)} AFYC</div></div>)}
+                      <CardContent className="p-4 sm:p-8">
+                        <div className="mb-4 flex flex-row items-end justify-center gap-3 sm:gap-8">
+                          {agmProductionList[1] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{agmProductionList[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(agmProductionList[1].premium)} AFYC</div></div>)}
+                          {agmProductionList[0] && (<div className="flex min-w-0 flex-col items-center pb-6"><div className="h-20 w-20 sm:h-28 sm:w-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-2xl sm:text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{agmProductionList[0].name.charAt(0)}</div><Crown className="h-8 w-8 sm:h-10 sm:w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[100px] sm:max-w-[150px]">{agmProductionList[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{agmProductionList[0].agentCode}</p><div className="bg-primary px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap">{formatAFYC(agmProductionList[0].premium)} AFYC</div></div>)}
+                          {agmProductionList[2] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{agmProductionList[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(agmProductionList[2].premium)} AFYC</div></div>)}
                         </div>
                       </CardContent>
                     </Card>
                   </div>
 
-                  <Card className="lg:col-span-3 shadow-soft border-none">
+                  <Card className="rounded-2xl lg:col-span-3 shadow-soft border-none">
                     <CardHeader><CardTitle className="text-lg">Full AGM Leaderboard (Includes recruited Agents)</CardTitle></CardHeader>
                     <CardContent className="space-y-3">
                       {agmProductionList.length === 0 ? (
                         <div className="text-center py-8 text-muted-foreground">No AGM data available</div>
                       ) : (
                         agmProductionList.map((agm, index) => (
-                          <div key={agm.agentCode} className="flex items-center gap-4 rounded-xl border p-4 transition-all hover:translate-x-1 cursor-pointer" onClick={() => { setSelectedAGM(agm); setAgmDialogOpen(true); }}>
-                            <div className="flex items-center justify-center w-8 italic text-slate-300 font-black text-sm">{index + 1}.</div>
-                            <div className="h-10 w-10 rounded-full bg-emerald-100 flex items-center justify-center font-bold text-emerald-700">{agm.name.charAt(0)}</div>
+                          <div key={agm.agentCode} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") { setSelectedAGM(agm); setAgmDialogOpen(true); } }} className="flex items-center gap-3 rounded-xl border p-3 sm:gap-4 sm:p-4 transition-all hover:translate-x-1 cursor-pointer" onClick={() => { setSelectedAGM(agm); setAgmDialogOpen(true); }}>
+                            <div className="flex w-7 shrink-0 items-center justify-center text-sm font-bold text-muted-foreground">{index + 1}.</div>
+                            <div className="hidden h-10 w-10 shrink-0 rounded-full bg-emerald-100 items-center justify-center font-bold text-emerald-700 sm:flex">{agm.name.charAt(0)}</div>
                             <div className="flex-1 min-w-0">
                               <p className="font-bold truncate text-sm uppercase">{agm.name}</p>
                               <div className="flex items-center gap-2">
                                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">{agm.agentCode}</p>
-                                <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">AGM</span>
+                                <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">AGM</span>
                               </div>
                               {agm.recruited_by && (
                                 <div className="flex items-center gap-1 mt-0.5">
                                   <UserPlus className="h-2.5 w-2.5 text-emerald-500" />
-                                  <p className="text-[9px] text-emerald-600">↑ Recruited by: {agm.recruited_by}</p>
+                                  <p className="truncate text-[10px] text-emerald-600">↑ Recruited by: {agm.recruited_by}</p>
                                 </div>
                               )}
                             </div>
-                            <div className="text-right">
-                              <p className="text-sm font-black text-emerald-600">{formatAFYC(agm.premium)} AFYC</p>
-                              <p className="text-[10px] text-muted-foreground font-bold uppercase">{agm.cases} cases • {agm.agents.length} agents</p>
+                            <div className="shrink-0 text-right">
+                              <p className="text-sm font-bold text-emerald-600">{formatAFYC(agm.premium)} AFYC</p>
+                              <p className="text-[10px] text-muted-foreground font-bold uppercase">{agm.cases} cases<span className="hidden sm:inline"> • {agm.agents.length} agents</span></p>
                             </div>
-                            <ChevronRight className="h-5 w-5 text-muted-foreground" />
+                            <ChevronRight className="hidden h-5 w-5 shrink-0 text-muted-foreground sm:block" />
                           </div>
                         ))
                       )}
@@ -842,47 +824,47 @@ export default function Leaderboards() {
                   </Card>
                 </div>
               ) : currentData.length === 0 ? (
-                <div className="text-center py-20 bg-muted/20 rounded-xl border-2 border-dashed">
+                <div className="text-center py-20 bg-muted/20 rounded-2xl border-2 border-dashed">
                   <Trophy className="h-12 w-12 mx-auto mb-4 opacity-20" />
                   <p className="text-lg font-medium">No records found for this category</p>
                 </div>
               ) : (
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-3">
-                    <Card className="shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
+                    <Card className="rounded-2xl shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
                       <div className="bg-primary/5 p-4 border-b"><h3 className="font-semibold text-primary">{cat.description} Rankings</h3></div>
-                      <CardContent className="p-8">
-                        <div className="flex flex-col md:flex-row items-end justify-center gap-8 mb-4">
-                          {currentData[1] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{currentData[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{currentData[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(currentData[1].premium)} AFYC</div></div>)}
-                          {currentData[0] && (<div className="flex flex-col items-center pb-6"><div className="w-28 h-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{currentData[0].name.charAt(0)}</div><Crown className="h-10 w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[150px]">{currentData[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{currentData[0].agentCode}</p><div className="bg-primary px-4 py-2 rounded-xl text-sm font-bold text-white shadow-lg">{formatAFYC(currentData[0].premium)} AFYC</div></div>)}
-                          {currentData[2] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{currentData[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{currentData[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(currentData[2].premium)} AFYC</div></div>)}
+                      <CardContent className="p-4 sm:p-8">
+                        <div className="mb-4 flex flex-row items-end justify-center gap-3 sm:gap-8">
+                          {currentData[1] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{currentData[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(currentData[1].premium)} AFYC</div></div>)}
+                          {currentData[0] && (<div className="flex min-w-0 flex-col items-center pb-6"><div className="h-20 w-20 sm:h-28 sm:w-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-2xl sm:text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{currentData[0].name.charAt(0)}</div><Crown className="h-8 w-8 sm:h-10 sm:w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[100px] sm:max-w-[150px]">{currentData[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{currentData[0].agentCode}</p><div className="bg-primary px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap">{formatAFYC(currentData[0].premium)} AFYC</div></div>)}
+                          {currentData[2] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{currentData[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(currentData[2].premium)} AFYC</div></div>)}
                         </div>
                       </CardContent>
                     </Card>
                   </div>
 
-                  <Card className="lg:col-span-3 shadow-soft border-none">
+                  <Card className="rounded-2xl lg:col-span-3 shadow-soft border-none">
                     <CardHeader><CardTitle className="text-lg">Full Leaderboard</CardTitle></CardHeader>
                     <CardContent className="space-y-3">
                       {currentData.map((entry) => (
-                        <div id={`user-${entry.agentCode}`} key={entry.agentCode} className={cn("flex items-center gap-4 rounded-xl border p-4 transition-all hover:translate-x-1 scroll-mt-20", entry.isCurrentUser ? "bg-primary/10 border-primary ring-1 ring-primary/20" : "bg-card border-slate-100", entry.rank <= 3 && !entry.isCurrentUser && "bg-primary/[0.02] border-primary/10")}>
-                          <div className="flex items-center justify-center w-8 italic text-slate-300 font-black text-sm">{entry.rank}.</div>
-                          <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center font-bold text-muted-foreground">{entry.name.charAt(0)}</div>
+                        <div id={`user-${entry.agentCode}`} key={entry.agentCode} className={cn("flex items-center gap-3 rounded-xl border p-3 sm:gap-4 sm:p-4 transition-all hover:translate-x-1 scroll-mt-20", entry.isCurrentUser ? "bg-primary/10 border-primary ring-1 ring-primary/20" : "bg-card border-slate-100", entry.rank <= 3 && !entry.isCurrentUser && "bg-primary/[0.02] border-primary/10")}>
+                          <div className="flex w-7 shrink-0 items-center justify-center text-sm font-bold text-muted-foreground">{entry.rank}.</div>
+                          <div className="hidden h-10 w-10 shrink-0 rounded-full bg-muted items-center justify-center font-bold text-muted-foreground sm:flex">{entry.name.charAt(0)}</div>
                           <div className="flex-1 min-w-0">
                             <p className={cn("font-bold truncate text-sm uppercase", entry.isCurrentUser && "text-primary")}>{entry.name} {entry.isCurrentUser && "(You)"}</p>
                             <div className="flex items-center gap-2">
                               <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">{entry.agentCode}</p>
-                              <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
+                              <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
                             </div>
                             {(entry.leader_name || entry.introducer_name) && (
                               <div className="flex items-center gap-1 mt-0.5">
                                 <UserPlus className="h-2.5 w-2.5 text-emerald-500" />
-                                <p className="text-[9px] text-emerald-600">↑ Recruited by: {entry.leader_name || entry.introducer_name}</p>
+                                <p className="truncate text-[10px] text-emerald-600">↑ Recruited by: {entry.leader_name || entry.introducer_name}</p>
                               </div>
                             )}
                           </div>
-                          <div className="text-right">
-                            <p className="text-sm font-black">{formatAFYC(entry.premium)} <span className="text-[10px] text-primary">AFYC</span></p>
+                          <div className="shrink-0 text-right">
+                            <p className="text-sm font-bold">{formatAFYC(entry.premium)} <span className="text-[10px] text-primary">AFYC</span></p>
                             <p className="text-[10px] text-muted-foreground font-bold uppercase">{entry.cases} cases</p>
                           </div>
                         </div>
@@ -897,13 +879,13 @@ export default function Leaderboards() {
 
         {/* AD Details Dialog */}
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader><DialogTitle className="flex items-center gap-2"><Building2 className="h-5 w-5" />{selectedAD?.adName} - Agency Details (Includes recruited AGMs + Agents)</DialogTitle></DialogHeader>
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-4xl">
+            <DialogHeader><DialogTitle className="flex items-center gap-2 pr-6 text-left"><Building2 className="h-5 w-5 shrink-0" />{selectedAD?.adName} - Agency Details (Includes recruited AGMs + Agents)</DialogTitle></DialogHeader>
             {selectedAD && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Production</p><p className="text-2xl font-bold text-primary">{formatAFYC(selectedAD.totalPremium)} AFYC</p></CardContent></Card>
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Cases</p><p className="text-2xl font-bold text-primary">{selectedAD.totalCases}</p></CardContent></Card>
+                <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Production</p><p className="text-xl font-bold text-primary sm:text-2xl">{formatAFYC(selectedAD.totalPremium)} AFYC</p></CardContent></Card>
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Cases</p><p className="text-xl font-bold text-primary sm:text-2xl">{selectedAD.totalCases}</p></CardContent></Card>
                 </div>
                 
                 {selectedAD.agms.length > 0 && (
@@ -911,7 +893,7 @@ export default function Leaderboards() {
                     <div className="bg-primary/10 p-3 border-b"><h4 className="font-semibold text-primary">AGMs Under {selectedAD.adName}</h4></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAD.agms.map((agm, idx) => (
-                        <div key={idx} className="p-3 hover:bg-muted/30 cursor-pointer" onClick={() => { setSelectedAGM(agmProductionList.find((a) => a.agentCode === agm.agentCode) ?? agm); setAgmDialogOpen(true); }}>
+                        <div key={idx} role="button" tabIndex={0} className="p-3 hover:bg-muted/30 cursor-pointer" onClick={() => { setSelectedAGM(agmProductionList.find((a) => a.agentCode === agm.agentCode) ?? agm); setAgmDialogOpen(true); }}>
                           <div className="flex justify-between items-center">
                             <div>
                               <p className="font-medium">{agm.name}</p>
@@ -930,7 +912,8 @@ export default function Leaderboards() {
                 )}
                 
                 {selectedAD.agents.length > 0 && (
-                  <div className="border rounded-lg">
+                  <div className="border rounded-lg overflow-x-auto">
+                    <div className="min-w-[520px]">
                     <div className="bg-muted/50 p-3 border-b"><div className="grid grid-cols-12 gap-2 text-sm font-medium"><div className="col-span-3">Agent Name</div><div className="col-span-2">Agent Code</div><div className="col-span-2">Rank</div><div className="col-span-2 text-right">Cases</div><div className="col-span-3 text-right">Production</div></div></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAD.agents.map((agent, idx) => (
@@ -938,12 +921,13 @@ export default function Leaderboards() {
                           <div className="grid grid-cols-12 gap-2 text-sm">
                             <div className="col-span-3 font-medium truncate">{agent.name}</div>
                             <div className="col-span-2 font-mono text-xs text-muted-foreground">{agent.agentCode}</div>
-                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[8px]">{agent.rank}</span></div>
+                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[10px]">{agent.rank}</span></div>
                             <div className="col-span-2 text-right font-bold">{agent.cases}</div>
                             <div className="col-span-3 text-right font-bold text-primary">{formatAFYC(agent.premium)}</div>
                           </div>
                         </div>
                       ))}
+                    </div>
                     </div>
                   </div>
                 )}
@@ -954,13 +938,13 @@ export default function Leaderboards() {
 
         {/* AGM Details Dialog */}
         <Dialog open={agmDialogOpen} onOpenChange={setAgmDialogOpen}>
-          <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader><DialogTitle className="flex items-center gap-2"><Building2 className="h-5 w-5 text-emerald-600" />{selectedAGM?.name} - AGM Details (Recruited Agents)</DialogTitle></DialogHeader>
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-3xl">
+            <DialogHeader><DialogTitle className="flex items-center gap-2 pr-6 text-left"><Building2 className="h-5 w-5 shrink-0 text-emerald-600" />{selectedAGM?.name} - AGM Details (Recruited Agents)</DialogTitle></DialogHeader>
             {selectedAGM && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Production (Including Agents)</p><p className="text-2xl font-bold text-emerald-600">{formatAFYC(selectedAGM.premium)} AFYC</p></CardContent></Card>
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Cases (Including Agents)</p><p className="text-2xl font-bold text-emerald-600">{selectedAGM.cases}</p></CardContent></Card>
+                <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Production (Including Agents)</p><p className="text-xl font-bold text-emerald-600 sm:text-2xl">{formatAFYC(selectedAGM.premium)} AFYC</p></CardContent></Card>
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Cases (Including Agents)</p><p className="text-xl font-bold text-emerald-600 sm:text-2xl">{selectedAGM.cases}</p></CardContent></Card>
                 </div>
                 
                 {selectedAGM.recruited_by && (
@@ -974,7 +958,8 @@ export default function Leaderboards() {
                 )}
                 
                 {selectedAGM.agents.length > 0 && (
-                  <div className="border rounded-lg">
+                  <div className="border rounded-lg overflow-x-auto">
+                    <div className="min-w-[520px]">
                     <div className="bg-muted/50 p-3 border-b"><div className="grid grid-cols-12 gap-2 text-sm font-medium"><div className="col-span-3">Agent Name</div><div className="col-span-2">Agent Code</div><div className="col-span-2">Rank</div><div className="col-span-2 text-right">Cases</div><div className="col-span-3 text-right">Production</div></div></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAGM.agents.map((agent, idx) => (
@@ -982,7 +967,7 @@ export default function Leaderboards() {
                           <div className="grid grid-cols-12 gap-2 text-sm">
                             <div className="col-span-3 font-medium truncate">{agent.name}</div>
                             <div className="col-span-2 font-mono text-xs text-muted-foreground">{agent.agentCode}</div>
-                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[8px]">{agent.rank}</span></div>
+                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[10px]">{agent.rank}</span></div>
                             <div className="col-span-2 text-right font-bold">{agent.cases}</div>
                             <div className="col-span-3 text-right font-bold text-primary">{formatAFYC(agent.premium)}</div>
                           </div>
@@ -994,6 +979,7 @@ export default function Leaderboards() {
                           )}
                         </div>
                       ))}
+                    </div>
                     </div>
                   </div>
                 )}

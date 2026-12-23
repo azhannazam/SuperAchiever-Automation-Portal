@@ -21,6 +21,7 @@ import {
   Zap, Gem, Crown, Star, Heart, Shield,
   Building2, Users, Handshake, Gift
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { formatMytDate } from "@/lib/myTime";
 import { parseAssetName } from "@/lib/productAssets";
 
@@ -289,8 +290,8 @@ export default function ProductInformation() {
     const Icon = type === "brochure" ? FileText : Presentation;
     const label = asset ? (asset.ext === "pptx" ? "Download .pptx" : "Open PDF") : (assetsLoading ? "Checking..." : "Not uploaded");
     const base = cn(
-      "w-full rounded-xl border-2 transition-all duration-300 flex items-center justify-center gap-2",
-      compact ? "py-2" : "py-3",
+      "flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border-2 px-2 transition-all duration-300",
+      compact ? "py-2" : "py-2.5",
     );
     if (!asset?.url) {
       return (
@@ -324,7 +325,7 @@ export default function ProductInformation() {
       // Clicks here must not also open the product details card.
       <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
         <label className="flex-1" title={asset ? "Replace file" : "Upload file"}>
-          <div className="w-full flex items-center justify-center gap-1 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer transition-all duration-300 text-[10px] font-bold text-slate-600">
+          <div className="flex h-9 w-full cursor-pointer items-center justify-center gap-1 rounded-lg bg-muted text-xs font-semibold text-muted-foreground transition-all duration-300 hover:bg-muted/70">
             {uploading === key ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
             {asset ? "Replace" : "Upload"}
           </div>
@@ -342,7 +343,7 @@ export default function ProductInformation() {
         </label>
         <Button
           variant="ghost"
-          className="h-8 w-8 p-0 text-rose-500 hover:bg-rose-50"
+          className="h-9 w-9 p-0 text-rose-500 hover:bg-rose-50"
           disabled={!asset}
           aria-label={`Delete ${type}`}
           onClick={() => setPendingDelete({ product, type })}
@@ -357,38 +358,28 @@ export default function ProductInformation() {
 
   return (
     <DashboardLayout>
-      <div className="relative min-h-screen bg-gradient-to-br from-slate-50 via-white to-slate-50">
-        {/* Animated Background Elements */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 right-10 w-64 h-64 bg-blue-200 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse" />
-          <div className="absolute bottom-20 left-10 w-80 h-80 bg-purple-200 rounded-full mix-blend-multiply filter blur-3xl opacity-10 animate-pulse delay-1000" />
-          <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-amber-200 rounded-full mix-blend-multiply filter blur-3xl opacity-5 animate-pulse delay-2000" />
-        </div>
-
-        <div className="relative p-6 space-y-8 max-w-[1400px] mx-auto">
+      <div>
+        <div className="mx-auto max-w-[1400px] space-y-6">
           {/* Header Section */}
           <motion.div 
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
-            className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 shadow-xl"
+            className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 shadow-md"
           >
-            <div className="relative z-10 p-8">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div className="space-y-2">
+            {/* Hero: carries the view switch and admin badge, so it stays instead of PageHeader */}
+            <div className="relative z-10 p-5 sm:p-8">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 space-y-2">
                   <div className="flex items-center gap-3">
-                    <motion.div 
-                      animate={{ rotate: [0, 5, -5, 0] }}
-                      transition={{ duration: 2, repeat: Infinity }}
-                      className="p-2 rounded-xl bg-gradient-to-br from-primary/30 to-primary/10 backdrop-blur-sm"
-                    >
+                    <div className="rounded-xl bg-primary/20 p-2">
                       <FolderOpen className="h-6 w-6 text-primary" />
-                    </motion.div>
-                    <Badge className="bg-primary/20 text-primary border-primary/30 backdrop-blur-sm">
+                    </div>
+                    <Badge className="rounded-full border-primary/30 bg-primary/20 text-primary">
                       <Sparkles className="h-3 w-3 mr-1" />
                       {Object.keys(PRODUCTS).reduce((acc, cat) => acc + PRODUCTS[cat as keyof typeof PRODUCTS].length, 0)} Products
                     </Badge>
                   </div>
-                  <h1 className="text-3xl font-bold tracking-tight text-white">
+                  <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
                     Product Information
                   </h1>
                   <p className="text-white/60 text-sm">
@@ -396,12 +387,14 @@ export default function ProductInformation() {
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-1 bg-white/10 backdrop-blur-sm rounded-lg p-1">
+                  <div className="flex items-center gap-1 rounded-xl bg-white/10 p-1">
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() => setViewMode("grid")}
-                      className={cn("h-8 w-8 p-0 text-white/60 hover:text-white", viewMode === "grid" && "bg-white/20 text-white")}
+                      aria-label="Grid view"
+                      aria-pressed={viewMode === "grid"}
+                      className={cn("h-10 w-10 p-0 text-white/60 hover:text-white", viewMode === "grid" && "bg-white/20 text-white")}
                     >
                       <Grid3x3 className="h-4 w-4" />
                     </Button>
@@ -409,13 +402,15 @@ export default function ProductInformation() {
                       variant="ghost"
                       size="sm"
                       onClick={() => setViewMode("list")}
-                      className={cn("h-8 w-8 p-0 text-white/60 hover:text-white", viewMode === "list" && "bg-white/20 text-white")}
+                      aria-label="List view"
+                      aria-pressed={viewMode === "list"}
+                      className={cn("h-10 w-10 p-0 text-white/60 hover:text-white", viewMode === "list" && "bg-white/20 text-white")}
                     >
                       <LayoutGrid className="h-4 w-4" />
                     </Button>
                   </div>
                   {isAdmin && (
-                    <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30 backdrop-blur-sm px-3 py-1.5">
+                    <Badge className="rounded-full border-amber-500/30 bg-amber-500/20 px-3 py-1.5 text-amber-300">
                       <ShieldCheck className="h-3 w-3 mr-1" />
                       Admin Mode
                     </Badge>
@@ -437,17 +432,17 @@ export default function ProductInformation() {
               onValueChange={(v) => setActiveCategory(v as Category)}
               className="w-full max-w-md"
             >
-              <TabsList className="grid w-full grid-cols-2 bg-slate-100 p-1 rounded-xl h-auto">
+              <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl p-1">
                 <TabsTrigger 
                   value="Investment Link" 
-                  className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md transition-all duration-300 py-2.5"
+                  className="min-h-10 rounded-lg py-2.5 transition-all duration-300 data-[state=active]:bg-white data-[state=active]:shadow-md"
                 >
                   <TrendingUp className="h-4 w-4 mr-2" />
                   Investment Link
                 </TabsTrigger>
                 <TabsTrigger 
                   value="Traditional"
-                  className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-md transition-all duration-300 py-2.5"
+                  className="min-h-10 rounded-lg py-2.5 transition-all duration-300 data-[state=active]:bg-white data-[state=active]:shadow-md"
                 >
                   <ShieldCheck className="h-4 w-4 mr-2" />
                   Traditional
@@ -461,46 +456,23 @@ export default function ProductInformation() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.15 }}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+            className="grid grid-cols-2 gap-4 lg:grid-cols-4"
           >
-            <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-4 text-white">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-xs opacity-80">Investment Link Products</p>
-                  <p className="text-2xl font-bold">{PRODUCTS["Investment Link"].length}</p>
-                </div>
-                <TrendingUp className="h-8 w-8 opacity-80" />
-              </div>
-            </div>
-            <div className="bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl p-4 text-white">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-xs opacity-80">Traditional Products</p>
-                  <p className="text-2xl font-bold">{PRODUCTS["Traditional"].length}</p>
-                </div>
-                <ShieldCheck className="h-8 w-8 opacity-80" />
-              </div>
-            </div>
-            <div className="bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-xl p-4 text-white">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-xs opacity-80">Total Products</p>
-                  <p className="text-2xl font-bold">{PRODUCTS["Investment Link"].length + PRODUCTS["Traditional"].length}</p>
-                </div>
-                <Gem className="h-8 w-8 opacity-80" />
-              </div>
-            </div>
-            <div className="bg-gradient-to-br from-amber-500 to-amber-600 rounded-xl p-4 text-white">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-xs opacity-80">Files Last Updated</p>
-                  <p className="text-lg font-bold">
-                    {assetsLoading ? "..." : lastUpdated ? formatMytDate(lastUpdated) : "No files yet"}
-                  </p>
-                </div>
-                <Clock className="h-8 w-8 opacity-80" />
-              </div>
-            </div>
+            <ProductStat label="Investment Link Products" value={PRODUCTS["Investment Link"].length} icon={TrendingUp} tone="text-blue-600 bg-blue-50" />
+            <ProductStat label="Traditional Products" value={PRODUCTS["Traditional"].length} icon={ShieldCheck} tone="text-purple-600 bg-purple-50" />
+            <ProductStat
+              label="Total Products"
+              value={PRODUCTS["Investment Link"].length + PRODUCTS["Traditional"].length}
+              icon={Gem}
+              tone="text-emerald-600 bg-emerald-50"
+            />
+            <ProductStat
+              label="Files Last Updated"
+              value={assetsLoading ? "..." : lastUpdated ? formatMytDate(lastUpdated) : "No files yet"}
+              icon={Clock}
+              tone="text-amber-600 bg-amber-50"
+              small
+            />
           </motion.div>
 
           {/* Product Grid/List */}
@@ -511,7 +483,7 @@ export default function ProductInformation() {
             className={cn(
               "transition-all duration-500",
               viewMode === "grid" 
-                ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6" 
+                ? "grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" 
                 : "space-y-4"
             )}
           >
@@ -524,7 +496,7 @@ export default function ProductInformation() {
                 >
                   <Card 
                     className={cn(
-                      "group relative cursor-pointer border-none bg-white rounded-2xl shadow-md hover:shadow-2xl transition-all duration-500 overflow-hidden",
+                      "group relative h-full cursor-pointer overflow-hidden rounded-2xl border-none bg-card shadow-md transition-all duration-500 hover:shadow-xl",
                       viewMode === "list" && "flex"
                     )}
                     onClick={() => openProductModal(product)}
@@ -536,7 +508,7 @@ export default function ProductInformation() {
                     )} style={{ padding: 2, margin: -2, zIndex: 0 }} />
                     
                     <CardContent className={cn(
-                      "p-6 relative z-10 bg-white rounded-2xl",
+                      "relative z-10 h-full rounded-2xl bg-card p-4 sm:p-6",
                       viewMode === "list" && "flex-1"
                     )}>
                       <div className="flex justify-between items-start mb-4">
@@ -549,14 +521,14 @@ export default function ProductInformation() {
                         >
                           <div className="text-white">{product.icon}</div>
                         </motion.div>
-                        <Badge className={cn("text-[9px] font-bold uppercase", product.badgeColor)}>
+                        <Badge className={cn("rounded-full text-[11px] font-medium", product.badgeColor)}>
                           {activeCategory === "Investment Link" ? "Investment" : "Traditional"}
                         </Badge>
                       </div>
 
                       <div className="mb-3">
-                        <h3 className="text-lg font-black text-slate-900 leading-tight">{product.name}</h3>
-                        <p className="text-xs text-slate-500 mt-1 line-clamp-2">{product.description}</p>
+                        <h3 className="text-lg font-semibold leading-tight">{product.name}</h3>
+                        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{product.description}</p>
                       </div>
 
                       {/* FIXED: Feature Badges with better visibility */}
@@ -565,15 +537,16 @@ export default function ProductInformation() {
                           {product.features.slice(0, 3).map((feature: string, idx: number) => (
                             <Badge 
                               key={idx} 
-                              className="text-[9px] font-bold bg-gradient-to-r from-slate-700 to-slate-600 text-white border-none shadow-sm hover:scale-105 transition-transform duration-200"
+                              variant="secondary"
+                              className="rounded-full border-none text-[11px] font-medium"
                             >
                               {feature.length > 15 ? feature.substring(0, 12) + "..." : feature}
                             </Badge>
                           ))}
                           {product.features.length > 3 && (
-                            <Badge 
-                              variant="secondary" 
-                              className="text-[9px] font-bold bg-slate-200 text-slate-700 border-none"
+                            <Badge
+                              variant="outline"
+                              className="rounded-full text-[11px] font-medium"
                             >
                               +{product.features.length - 3} more
                             </Badge>
@@ -584,7 +557,7 @@ export default function ProductInformation() {
                       <div className="grid grid-cols-2 gap-3 pt-2">
                         {/* Brochure Section */}
                         <div className="space-y-2">
-                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest text-center flex items-center justify-center gap-1">
+                          <p className="flex items-center justify-center gap-1 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                             <FileText className="h-3 w-3" />
                             Brochure
                           </p>
@@ -594,7 +567,7 @@ export default function ProductInformation() {
 
                         {/* Slides Section */}
                         <div className="space-y-2">
-                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest text-center flex items-center justify-center gap-1">
+                          <p className="flex items-center justify-center gap-1 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                             <Presentation className="h-3 w-3" />
                             Slides
                           </p>
@@ -611,7 +584,7 @@ export default function ProductInformation() {
                         <Button 
                           variant="ghost" 
                           size="sm" 
-                          className="w-full text-[10px] font-bold text-primary hover:bg-primary/5 gap-1"
+                          className="h-10 w-full gap-1 text-xs font-semibold text-primary hover:bg-primary/5"
                           onClick={(e) => {
                             e.stopPropagation();
                             openProductModal(product);
@@ -638,7 +611,7 @@ export default function ProductInformation() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
             onClick={() => setModalOpen(false)}
           >
             <motion.div 
@@ -649,19 +622,19 @@ export default function ProductInformation() {
               role="dialog"
               aria-modal="true"
               aria-label={selectedProduct.name}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 max-h-[90dvh] overflow-y-auto"
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-card shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal Header with Gradient */}
-              <div className={cn("p-6 bg-gradient-to-r text-white", selectedProduct.color)}>
-                <div className="flex justify-between items-start">
-                  <div className="flex items-center gap-3">
+              <div className={cn("bg-gradient-to-r p-5 text-white sm:p-6", selectedProduct.color)}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div className="p-3 rounded-xl bg-white/20 backdrop-blur-sm">
                       {selectedProduct.icon}
                     </div>
                     <div>
-                      <h2 className="text-xl font-bold">{selectedProduct.name}</h2>
-                      <Badge className="bg-white/20 text-white border-none mt-1 text-[8px]">
+                      <h2 className="break-words text-xl font-bold">{selectedProduct.name}</h2>
+                      <Badge className="mt-1 rounded-full border-none bg-white/20 text-[11px] text-white">
                         {activeCategory === "Investment Link" ? "Investment Link" : "Traditional"}
                       </Badge>
                     </div>
@@ -671,20 +644,20 @@ export default function ProductInformation() {
                     size="sm"
                     onClick={() => setModalOpen(false)}
                     aria-label="Close"
-                    className="h-8 w-8 p-0 rounded-full text-white hover:bg-white/20"
+                    className="h-10 w-10 shrink-0 rounded-full p-0 text-white hover:bg-white/20"
                   >
                     <X className="h-4 w-4" />
                   </Button>
                 </div>
               </div>
 
-              <div className="p-6 space-y-5">
+              <div className="space-y-5 p-5 sm:p-6">
                 <div>
                   <p className="text-sm text-slate-600 leading-relaxed">{selectedProduct.description}</p>
                 </div>
 
                 <div>
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <p className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     <CheckCircle2 className="h-3 w-3 text-emerald-500" />
                     Key Features
                   </p>
@@ -705,7 +678,7 @@ export default function ProductInformation() {
                 </div>
 
                 <div className="border-t pt-4">
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <p className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     <Download className="h-3 w-3" />
                     Quick Actions
                   </p>
@@ -721,7 +694,7 @@ export default function ProductInformation() {
       </AnimatePresence>
 
       <AlertDialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="w-[calc(100vw-2rem)] rounded-2xl sm:max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this file?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -737,5 +710,24 @@ export default function ProductInformation() {
         </AlertDialogContent>
       </AlertDialog>
     </DashboardLayout>
+  );
+}
+function ProductStat({ label, value, icon: Icon, tone, small }: {
+  label: string;
+  value: React.ReactNode;
+  icon: LucideIcon;
+  tone: string;
+  small?: boolean;
+}) {
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="flex items-start justify-between gap-2 p-4">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">{label}</p>
+          <p className={cn("font-bold", small ? "text-base sm:text-lg" : "text-2xl sm:text-3xl")}>{value}</p>
+        </div>
+        <div className={cn("shrink-0 rounded-xl p-2", tone)}><Icon className="h-5 w-5" /></div>
+      </CardContent>
+    </Card>
   );
 }

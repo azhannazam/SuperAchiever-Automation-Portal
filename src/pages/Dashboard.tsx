@@ -461,8 +461,8 @@ export default function Dashboard() {
             </Badge>
           )}
         </div>
-        <p className="mt-1.5 text-sm font-medium">{alert.policy_number}</p>
-        <p className="text-xs text-muted-foreground">{alert.client_name}</p>
+        <p className="mt-1.5 break-words text-sm font-medium">{alert.policy_number}</p>
+        <p className="truncate text-xs text-muted-foreground">{alert.client_name}</p>
         <p className="text-xs text-muted-foreground mt-0.5">Agent: {alert.agent_id}</p>
         {alert.remark && (
           <p className="mt-1 text-xs text-warning flex items-center gap-1">
@@ -480,28 +480,28 @@ export default function Dashboard() {
         <SuperAchieverHeader lastUploadDate={lastUploadDate} />
 
         {/* Filter Toggle and Month Selector */}
-        <div className="flex items-center justify-between gap-4 p-4 bg-slate-50 rounded-lg border border-slate-200">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-3 rounded-2xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-h-10 items-center gap-2">
               <input
                 type="checkbox"
                 id="filterMode"
                 checked={filterMode}
                 onChange={(e) => setFilterMode(e.target.checked)}
-                className="w-4 h-4 text-primary rounded border-slate-300"
+                className="h-5 w-5 rounded border-input text-primary"
               />
-              <label htmlFor="filterMode" className="text-sm font-medium text-slate-700">
+              <label htmlFor="filterMode" className="text-sm font-medium">
                 Filter (Select Month / Year)
               </label>
             </div>
             
             {filterMode && (
-              <div className="flex items-center gap-3 ml-4">
+              <div className="flex flex-wrap items-center gap-3 sm:ml-2">
                 <Select
                   value={selectedMonth.toString()}
                   onValueChange={(value) => setSelectedMonth(parseInt(value))}
                 >
-                  <SelectTrigger className="w-32 h-8 text-sm">
+                  <SelectTrigger className="h-10 w-36 text-sm sm:h-8 sm:w-32" aria-label="Month">
                     <SelectValue placeholder="Month" />
                   </SelectTrigger>
                   <SelectContent>
@@ -518,7 +518,8 @@ export default function Dashboard() {
                     variant="outline"
                     size="sm"
                     onClick={() => setSelectedYear(selectedYear - 1)}
-                    className="h-8 w-8 p-0"
+                    className="h-10 w-10 p-0 sm:h-8 sm:w-8"
+                    aria-label="Previous year"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
@@ -527,7 +528,8 @@ export default function Dashboard() {
                     variant="outline"
                     size="sm"
                     onClick={() => setSelectedYear(selectedYear + 1)}
-                    className="h-8 w-8 p-0"
+                    className="h-10 w-10 p-0 sm:h-8 sm:w-8"
+                    aria-label="Next year"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </Button>
@@ -537,7 +539,7 @@ export default function Dashboard() {
           </div>
           
           {filterMode && (
-            <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-300">
+            <Badge variant="outline" className="self-start border-blue-300 bg-blue-50 text-blue-700 sm:self-auto">
               Filtering: {monthOptions[selectedMonth]?.label} {selectedYear}
             </Badge>
           )}
@@ -545,48 +547,48 @@ export default function Dashboard() {
 
         {/* Quick Stats Row for Admin */}
         {isAdmin && (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="bg-gradient-to-br from-blue-50 to-white">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <Card className="rounded-2xl bg-gradient-to-br from-blue-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-blue-600 font-medium">Total Agents</p>
-                    <p className="text-2xl font-bold text-blue-900">{formatNumber(totalAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-blue-600 sm:text-sm">Total Agents</p>
+                    <p className="text-2xl font-bold text-blue-900 sm:text-3xl">{formatNumber(totalAgents)}</p>
                   </div>
-                  <Users className="h-8 w-8 text-blue-500 opacity-50" />
+                  <Users className="hidden h-8 w-8 shrink-0 text-blue-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-gradient-to-br from-emerald-50 to-white">
+            <Card className="rounded-2xl bg-gradient-to-br from-emerald-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-emerald-600 font-medium">Active Agents</p>
-                    <p className="text-2xl font-bold text-emerald-900">{formatNumber(activeAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-emerald-600 sm:text-sm">Active Agents</p>
+                    <p className="text-2xl font-bold text-emerald-900 sm:text-3xl">{formatNumber(activeAgents)}</p>
                   </div>
-                  <Zap className="h-8 w-8 text-emerald-500 opacity-50" />
+                  <Zap className="hidden h-8 w-8 shrink-0 text-emerald-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-gradient-to-br from-rose-50 to-white">
+            <Card className="rounded-2xl bg-gradient-to-br from-rose-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-rose-600 font-medium">Terminated</p>
-                    <p className="text-2xl font-bold text-rose-900">{formatNumber(terminatedAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-rose-600 sm:text-sm">Terminated</p>
+                    <p className="text-2xl font-bold text-rose-900 sm:text-3xl">{formatNumber(terminatedAgents)}</p>
                   </div>
-                  <AlertCircle className="h-8 w-8 text-rose-500 opacity-50" />
+                  <AlertCircle className="hidden h-8 w-8 shrink-0 text-rose-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-gradient-to-br from-amber-50 to-white">
+            <Card className="rounded-2xl bg-gradient-to-br from-amber-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-amber-600 font-medium">Suspended</p>
-                    <p className="text-2xl font-bold text-amber-900">{formatNumber(suspendedAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-amber-600 sm:text-sm">Suspended</p>
+                    <p className="text-2xl font-bold text-amber-900 sm:text-3xl">{formatNumber(suspendedAgents)}</p>
                   </div>
-                  <Clock className="h-8 w-8 text-amber-500 opacity-50" />
+                  <Clock className="hidden h-8 w-8 shrink-0 text-amber-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
@@ -595,20 +597,20 @@ export default function Dashboard() {
 
         {/* MTD Stats */}
         <div>
-          <div className="flex items-center gap-2 mb-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <Calendar className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Month-to-Date Performance
             </h2>
             <Badge variant="outline" className="text-xs">
               {mtdTotalCount > 0 ? `${mtdTotalCount} Cases` : 'No Data'}
             </Badge>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {mtdStats.map((stat, i) => (
               <div
                 key={stat.title}
-                className="cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                className="h-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
                 style={{ animationDelay: `${i * 100}ms` }}
                 onClick={() =>
                   setSelectedStat({
@@ -633,20 +635,20 @@ export default function Dashboard() {
 
         {/* YTD Stats */}
         <div>
-          <div className="flex items-center gap-2 mb-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Year-to-Date Performance
             </h2>
             <Badge variant="outline" className="text-xs">
               {ytdTotalCount > 0 ? `${ytdTotalCount} Cases` : 'No Data'}
             </Badge>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {ytdStats.map((stat, i) => (
               <div
                 key={stat.title}
-                className="cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                className="h-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
                 style={{ animationDelay: `${i * 100}ms` }}
                 onClick={() =>
                   setSelectedStat({
@@ -671,7 +673,7 @@ export default function Dashboard() {
 
         {/* Live Rankings + Alerts & Contests */}
         <div className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2">
+          <div className="min-w-0 lg:col-span-2">
             <LiveRankings 
               cases={allCases} 
               profiles={profiles} 
@@ -684,7 +686,7 @@ export default function Dashboard() {
 
           <div className="space-y-6">
             {/* Alerts Card with Color Coding */}
-            <Card className="shadow-soft">
+            <Card className="rounded-2xl shadow-soft">
               <CardHeader className="flex flex-row items-center gap-2 pb-3">
                 <Bell className="h-5 w-5 text-warning" />
                 <CardTitle className="text-lg font-semibold">Alerts</CardTitle>
@@ -722,7 +724,7 @@ export default function Dashboard() {
             </Card>
 
             {/* Active Contests Card */}
-            <Card className="shadow-soft">
+            <Card className="rounded-2xl shadow-soft">
               <CardHeader className="flex flex-row items-center gap-2 pb-3">
                 <Trophy className="h-5 w-5 text-warning" />
                 <CardTitle className="text-lg font-semibold">Active Contests</CardTitle>

@@ -3,7 +3,7 @@ import { Card, CardContent } from "./card";
 import { cva, type VariantProps } from "class-variance-authority";
 
 const statCardVariants = cva(
-  "relative overflow-hidden transition-all duration-300 hover:shadow-medium",
+  "relative h-full overflow-hidden rounded-2xl transition-all duration-300 hover:shadow-medium",
   {
     variants: {
       variant: {
@@ -47,16 +47,16 @@ export function StatCard({
 
   return (
     <Card className={cn(statCardVariants({ variant }), className)} {...props}>
-      <CardContent className="p-6">
-        <div className="flex items-start justify-between">
-          <div className="space-y-2">
+      <CardContent className="p-4 sm:p-6">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1 sm:space-y-2">
             <p className={cn(
-              "text-sm font-medium",
+              "text-xs font-medium sm:text-sm",
               isColoredVariant ? "opacity-90" : "text-muted-foreground"
             )}>
               {title}
             </p>
-            <p className="text-3xl font-bold tracking-tight">{value}</p>
+            <p className="break-words text-xl font-bold tracking-tight sm:text-3xl">{value}</p>
             {subtitle && (
               <p className={cn(
                 "text-xs",
@@ -76,8 +76,9 @@ export function StatCard({
             )}
           </div>
           {icon && (
+            // Two cards share a row on phones, so the icon only shows from sm up.
             <div className={cn(
-              "rounded-xl p-3",
+              "hidden shrink-0 rounded-xl p-3 sm:block",
               isColoredVariant ? "bg-white/10" : "bg-primary/5"
             )}>
               {icon}

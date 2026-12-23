@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -368,80 +369,65 @@ export default function TodayCases() {
   return (
     <DashboardLayout>
       <div className="space-y-6 animate-fade-in">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-green-500/10 to-green-500/5">
-                <Calendar className="h-8 w-8 text-green-600" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-                  Today's Cases
-                  <Badge className="bg-green-100 text-green-700 border-green-200">
-                    Daily View
-                  </Badge>
-                </h1>
-                <p className="text-muted-foreground text-sm">
-                  Cases submitted today (Malaysia time) - resets at midnight
-                </p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-2">
-            <Button 
-              variant="outline" 
-              size="sm"
-              onClick={() => setAutoRefresh(!autoRefresh)}
-              className={cn(
-                "gap-2 transition-all duration-300",
-                autoRefresh && "bg-green-50 text-green-700 border-green-200"
+        <PageHeader
+          title={<>Today's Cases <Badge className="ml-1 border-green-200 bg-green-100 align-middle text-green-700">Daily View</Badge></>}
+          description="Cases submitted today (Malaysia time) - resets at midnight"
+          icon={Calendar}
+          actions={
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAutoRefresh(!autoRefresh)}
+                className={cn(
+                  "h-10 gap-2 transition-all duration-300 sm:h-9",
+                  autoRefresh && "bg-green-50 text-green-700 border-green-200"
+                )}
+              >
+                <RefreshCw className={cn("h-4 w-4", autoRefresh && "animate-spin-slow")} />
+                Auto-refresh {autoRefresh ? "ON" : "OFF"}
+              </Button>
+
+              {isAdmin && cases.length > 0 && (
+                <>
+                  <Button
+                    onClick={handleExportStyledExcel}
+                    disabled={exporting}
+                    className="h-10 gap-2 bg-gradient-to-r from-green-500 to-emerald-500 shadow-lg transition-all duration-300 hover:from-green-600 hover:to-emerald-600"
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FileSpreadsheet className="h-4 w-4" />
+                    )}
+                    Export Excel
+                  </Button>
+                  <Button
+                    onClick={handleExportCSV}
+                    variant="outline"
+                    className="h-10 gap-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    Export CSV
+                  </Button>
+                </>
               )}
-            >
-              <RefreshCw className={cn("h-4 w-4", autoRefresh && "animate-spin-slow")} />
-              Auto-refresh {autoRefresh ? "ON" : "OFF"}
-            </Button>
-            
-            {isAdmin && cases.length > 0 && (
-              <>
-                <Button 
-                  onClick={handleExportStyledExcel} 
-                  disabled={exporting}
-                  className="flex gap-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-600 hover:to-emerald-600 shadow-lg transition-all duration-300"
-                >
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileSpreadsheet className="h-4 w-4" />
-                  )} 
-                  Export Beautiful Excel
-                </Button>
-                <Button 
-                  onClick={handleExportCSV} 
-                  variant="outline"
-                  className="flex gap-2"
-                >
-                  <Download className="h-4 w-4" /> 
-                  Export CSV
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {/* Last Upload Info */}
         {lastUploadInfo && (
-          <Card className="bg-gradient-to-r from-blue-50 to-indigo-50 border-blue-200 animate-slide-in-right">
+          <Card className="rounded-2xl border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50 animate-fade-in">
             <CardContent className="p-4">
               <div className="flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-full bg-blue-100">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="shrink-0 rounded-full bg-blue-100 p-2">
                     <RefreshCw className="h-4 w-4 text-blue-600" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-blue-800">Last Upload</p>
-                    <p className="text-xs text-blue-600">{lastUploadInfo.fileName}</p>
+                    <p className="break-all text-xs text-blue-600">{lastUploadInfo.fileName}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -456,76 +442,76 @@ export default function TodayCases() {
         )}
 
         {/* Stats Cards - Fixed to show correct counts */}
-        <div className={cn("grid gap-4", counts.other > 0 ? "md:grid-cols-6" : "md:grid-cols-5")}>
-          <Card className="bg-gradient-to-br from-blue-50 to-white border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-blue-600">Total Cases</p>
-                  <p className="text-3xl font-bold text-blue-900">{counts.total}</p>
+        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")}>
+          <Card className="bg-gradient-to-br from-blue-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up">
+            <CardContent className="p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-blue-600 sm:text-sm">Total Cases</p>
+                  <p className="text-2xl font-bold text-blue-900 sm:text-3xl">{counts.total}</p>
                   <p className="text-xs text-blue-500 mt-1">Today</p>
                 </div>
-                <div className="h-12 w-12 rounded-full bg-blue-100 flex items-center justify-center">
+                <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100 sm:flex">
                   <FileText className="h-6 w-6 text-blue-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="bg-gradient-to-br from-purple-50 to-white border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-purple-600">Total AFYC</p>
-                  <p className="text-2xl font-bold text-purple-900">{formatAFYC(totalPremium)}</p>
+          <Card className="bg-gradient-to-br from-purple-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
+            <CardContent className="p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-purple-600 sm:text-sm">Total AFYC</p>
+                  <p className="break-words text-xl font-bold text-purple-900 sm:text-2xl">{formatAFYC(totalPremium)}</p>
                   <p className="text-xs text-purple-500 mt-1">Today's value</p>
                 </div>
-                <div className="h-12 w-12 rounded-full bg-purple-100 flex items-center justify-center">
+                <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-purple-100 sm:flex">
                   <TrendingUp className="h-6 w-6 text-purple-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="bg-gradient-to-br from-emerald-50 to-white border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.2s" }}>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-emerald-600">Approved/Inforce</p>
-                  <p className="text-3xl font-bold text-emerald-900">{counts.approved}</p>
+          <Card className="bg-gradient-to-br from-emerald-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.2s" }}>
+            <CardContent className="p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-emerald-600 sm:text-sm">Approved/Inforce</p>
+                  <p className="text-2xl font-bold text-emerald-900 sm:text-3xl">{counts.approved}</p>
                   <p className="text-xs text-emerald-500 mt-1">Cases</p>
                 </div>
-                <div className="h-12 w-12 rounded-full bg-emerald-100 flex items-center justify-center">
+                <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-100 sm:flex">
                   <CheckCircle2 className="h-6 w-6 text-emerald-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="bg-gradient-to-br from-amber-50 to-white border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.3s" }}>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-amber-600">Pending (incl. Postponed)</p>
-                  <p className="text-3xl font-bold text-amber-900">{counts.pending}</p>
+          <Card className="bg-gradient-to-br from-amber-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.3s" }}>
+            <CardContent className="p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-amber-600 sm:text-sm">Pending (incl. Postponed)</p>
+                  <p className="text-2xl font-bold text-amber-900 sm:text-3xl">{counts.pending}</p>
                   <p className="text-xs text-amber-500 mt-1">Cases</p>
                 </div>
-                <div className="h-12 w-12 rounded-full bg-amber-100 flex items-center justify-center">
+                <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-100 sm:flex">
                   <Clock className="h-6 w-6 text-amber-600" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="bg-gradient-to-br from-rose-50 to-white border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.35s" }}>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-rose-600">Declined/Cancelled</p>
-                  <p className="text-3xl font-bold text-rose-900">{counts.declined}</p>
+          <Card className="bg-gradient-to-br from-rose-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.35s" }}>
+            <CardContent className="p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-rose-600 sm:text-sm">Declined/Cancelled</p>
+                  <p className="text-2xl font-bold text-rose-900 sm:text-3xl">{counts.declined}</p>
                   <p className="text-xs text-rose-500 mt-1">Cases</p>
                 </div>
-                <div className="h-12 w-12 rounded-full bg-rose-100 flex items-center justify-center">
+                <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-rose-100 sm:flex">
                   <AlertCircle className="h-6 w-6 text-rose-600" />
                 </div>
               </div>
@@ -533,15 +519,15 @@ export default function TodayCases() {
           </Card>
 
           {counts.other > 0 && (
-            <Card className="bg-gradient-to-br from-slate-50 to-white border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.4s" }}>
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-slate-600">Other</p>
-                    <p className="text-3xl font-bold text-slate-900">{counts.other}</p>
+            <Card className="bg-gradient-to-br from-slate-50 to-white rounded-2xl border-none shadow-sm hover:shadow-md transition-all duration-300 animate-fade-in-up" style={{ animationDelay: "0.4s" }}>
+              <CardContent className="p-4 sm:p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-600 sm:text-sm">Other</p>
+                    <p className="text-2xl font-bold text-slate-900 sm:text-3xl">{counts.other}</p>
                     <p className="text-xs text-slate-500 mt-1">Cases</p>
                   </div>
-                  <div className="h-12 w-12 rounded-full bg-slate-100 flex items-center justify-center">
+                  <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 sm:flex">
                     <HelpCircle className="h-6 w-6 text-slate-600" />
                   </div>
                 </div>
@@ -551,9 +537,9 @@ export default function TodayCases() {
         </div>
 
         {/* Cases Table */}
-        <Card className="border-none shadow-xl overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.4s" }}>
-          <CardHeader className="bg-gradient-to-r from-slate-50 to-white pb-4">
-            <div className="flex items-center justify-between">
+        <Card className="overflow-hidden rounded-2xl border-none shadow-xl animate-fade-in-up" style={{ animationDelay: "0.4s" }}>
+          <CardHeader className="bg-gradient-to-r from-slate-50 to-white p-4 pb-4 sm:p-6 sm:pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-lg">
                 <Sparkles className="h-5 w-5 text-green-500" />
                 Today's Submissions
@@ -562,7 +548,7 @@ export default function TodayCases() {
                 variant="ghost" 
                 size="sm" 
                 onClick={() => fetchTodayCases({ showToast: true })}
-                className="gap-2"
+                className="h-10 gap-2 sm:h-9"
               >
                 <RefreshCw className="h-4 w-4" />
                 Refresh
@@ -597,7 +583,7 @@ export default function TodayCases() {
             ) : (
               <>
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="min-w-[860px]">
                     <TableHeader>
                       <TableRow className="bg-slate-50/50">
                         <TableHead className="font-bold">Submission Date</TableHead>
@@ -606,7 +592,7 @@ export default function TodayCases() {
                         <TableHead className="font-bold">Agent Name</TableHead>
                         <TableHead className="font-bold">Product</TableHead>
                         <TableHead className="text-right font-bold">AFYC</TableHead>
-                        <TableHead className="font-bold">Payment Frequency</TableHead>
+                        <TableHead className="font-bold">Frequency</TableHead>
                         <TableHead className="font-bold">Status</TableHead>
                         <TableHead className="font-bold">Enforce Date</TableHead>
                       </TableRow>
@@ -615,10 +601,10 @@ export default function TodayCases() {
                       {cases.map((item, index) => (
                         <TableRow 
                           key={item.id} 
-                          className="hover:bg-slate-50/50 transition-colors group animate-slide-in-right"
+                          className="group transition-colors hover:bg-slate-50/50 animate-fade-in"
                           style={{ animationDelay: `${Math.min(index, 10) * 20}ms` }}
                         >
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {formatDisplayDate(item.submission_date_timestamp)}
                           </TableCell>
                           <TableCell className="font-mono text-xs font-bold">
@@ -635,7 +621,7 @@ export default function TodayCases() {
                           <TableCell className="text-muted-foreground text-xs">
                             {item.product_type || "N/A"}
                           </TableCell>
-                          <TableCell className="text-right font-bold">
+                          <TableCell className="whitespace-nowrap text-right font-bold">
                             {formatAFYC(item.premium)}
                           </TableCell>
                           <TableCell>
@@ -651,7 +637,7 @@ export default function TodayCases() {
                           <TableCell>
                             <StatusBadge status={item.status} />
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {formatDisplayDate(item.enforce_date)}
                           </TableCell>
                         </TableRow>

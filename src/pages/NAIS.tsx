@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
@@ -36,7 +37,7 @@ interface Contestant {
 // --- 2. SKELETON COMPONENT ---
 function NAISSkeleton() {
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto animate-pulse">
+    <div className="space-y-6 max-w-[1600px] mx-auto animate-pulse">
       <div className="flex justify-between items-end">
         <div className="space-y-2">
           <div className="h-10 w-48 bg-slate-200 rounded-lg" />
@@ -44,9 +45,9 @@ function NAISSkeleton() {
         </div>
         <div className="h-11 w-32 bg-slate-100 rounded-2xl" />
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
         {[1, 2, 3].map((i) => (
-          <div key={i} className="h-40 bg-white rounded-3xl border border-slate-100 p-6 space-y-4">
+          <div key={i} className="h-40 bg-white rounded-2xl border border-slate-100 p-6 space-y-4">
             <div className="h-12 w-12 bg-slate-100 rounded-2xl" />
             <div className="h-8 w-24 bg-slate-200 rounded-md" />
             <div className="h-3 w-32 bg-slate-50 rounded-md" />
@@ -178,9 +179,9 @@ export default function NAIS() {
       {loading ? (
         <NAISSkeleton />
       ) : loadError ? (
-        <div className="p-6 max-w-[1600px] mx-auto">
-          <Card className="border border-rose-100 bg-rose-50 rounded-3xl">
-            <CardContent className="p-8 text-center space-y-4">
+        <div className="max-w-[1600px] mx-auto">
+          <Card className="border border-rose-100 bg-rose-50 rounded-2xl">
+            <CardContent className="p-6 text-center space-y-4">
               <p className="font-bold text-rose-700">Could not load NAIS standings.</p>
               <p className="text-sm text-rose-600">{loadError}</p>
               <Button variant="outline" onClick={() => fetchNAISData()}>Try again</Button>
@@ -188,51 +189,48 @@ export default function NAIS() {
           </Card>
         </div>
       ) : (
-        <div className="p-6 space-y-6 max-w-[1600px] mx-auto transition-opacity duration-500">
-          <div className="flex justify-between items-end">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              NAIS Dashboard
-            </h1>
-              <p className="text-slate-500 font-medium">New Agent Incentive Scheme Overview</p>
-            </div>
-            <div className="flex flex-wrap gap-3 items-center">
-               {loadedAt && (
-                 <span className="text-[11px] text-slate-400 font-medium">
-                   Updated {loadedAt.toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" })}
-                 </span>
-               )}
-               <Button onClick={() => fetchNAISData()} variant="outline" className="rounded-2xl h-11 gap-2" aria-label="Refresh">
+        <div className="space-y-6 max-w-[1600px] mx-auto transition-opacity duration-500">
+          <PageHeader
+            title="NAIS Dashboard"
+            icon={Trophy}
+            description={
+              <>
+                New Agent Incentive Scheme overview
+                {loadedAt && (
+                  <> · Updated {loadedAt.toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" })}</>
+                )}
+              </>
+            }
+            actions={
+              <>
+                <Button onClick={() => fetchNAISData()} variant="outline" className="gap-2" aria-label="Refresh">
                   <RefreshCw className="h-4 w-4" /> Refresh
-               </Button>
-               <Button onClick={handleJumpToMe} variant="outline" className="rounded-2xl border-blue-200 text-blue-600 font-bold bg-blue-50 hover:bg-blue-100 gap-2 h-11 px-6">
-                  <User className="h-4 w-4" /> Jump to Me
-               </Button>
-               <div className="flex items-center gap-2 bg-amber-50 border border-amber-100 px-4 py-2 rounded-2xl shadow-sm">
-                  <Trophy className="h-5 w-5 text-amber-500" />
-                  <span className="text-[10px] font-black text-amber-700 uppercase tracking-widest">Elite Contest</span>
-               </div>
-            </div>
-          </div>
+                </Button>
+                <Button onClick={handleJumpToMe} variant="outline" className="gap-2 border-primary/20">
+                  <User className="h-4 w-4 text-primary" /> Jump to Me
+                </Button>
+              </>
+            }
+          />
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
             <StatBox title="Total Participants" value={contestants.length} icon={<Users className="text-blue-500" />} subtitle="Active agents in the master listing" />
             <StatBox title="Joined In Last 30 Days" value={newLast30Days} icon={<UserPlus className="text-emerald-500" />} subtitle="By effective (join) date" />
             <StatBox title="In Super Elite 1" value={topTierCount} icon={<Award className="text-amber-500" />} subtitle={`RM ${SEGMENT_MIN["Super Elite 1"].toLocaleString()}+ AFYC`} />
           </div>
 
-          <Card className="border-none shadow-md overflow-hidden rounded-3xl bg-white border border-slate-100">
-            <div className="grid md:grid-cols-2 divide-x divide-slate-100">
-              <div className="p-8 space-y-4">
-                <div className="flex items-center gap-2 mb-2"><Info className="h-5 w-5 text-slate-400" /><h3 className="text-sm font-black text-slate-400 uppercase tracking-[0.2em]">How Tiers Work</h3></div>
+          <Card className="shadow-md overflow-hidden rounded-2xl bg-white border border-slate-100">
+            <div className="grid divide-y divide-slate-100 md:grid-cols-2 md:divide-x md:divide-y-0">
+              <div className="p-5 sm:p-8 space-y-4">
+                <div className="flex items-center gap-2 mb-2"><Info className="h-5 w-5 text-slate-400" /><h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">How Tiers Work</h3></div>
                 <ul className="space-y-3">
                   <RequirementItem text="Agents are grouped by total AFYC (approved + pending cases, credited agent)." />
                   <RequirementItem text="Only active agents in the latest master listing are ranked." />
                   <RequirementItem text="Figures update whenever a new Report 316 is uploaded." />
                 </ul>
               </div>
-              <div className="p-8 space-y-4 bg-slate-50/30">
-                <div className="flex items-center gap-2 mb-2"><Trophy className="h-5 w-5 text-amber-400" /><h3 className="text-sm font-black text-slate-400 uppercase tracking-[0.2em]">Tier Thresholds</h3></div>
+              <div className="p-5 sm:p-8 space-y-4 bg-slate-50/30">
+                <div className="flex items-center gap-2 mb-2"><Trophy className="h-5 w-5 text-amber-400" /><h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tier Thresholds</h3></div>
                 <ul className="space-y-3">
                   {SEGMENTS.map((seg, i) => (
                     <RequirementItem
@@ -248,13 +246,14 @@ export default function NAIS() {
             </div>
           </Card>
 
-          <div className="flex flex-wrap gap-2 p-2 bg-[#F8FAFC] rounded-full w-fit border border-slate-200/60 shadow-sm mx-auto">
+          <div className="flex w-full gap-1 overflow-x-auto rounded-2xl border border-slate-200/60 bg-[#F8FAFC] p-1.5 shadow-sm sm:mx-auto sm:w-fit" role="tablist" aria-label="NAIS tier">
             {SEGMENTS.map((seg) => (
               <Button
                 key={seg}
                 variant="ghost"
                 onClick={() => { setActiveSegment(seg); setVisibleCount(20); }}
-                className={`rounded-full px-8 font-black text-[11px] uppercase tracking-[0.1em] transition-all h-10 ${
+                role="tab" aria-selected={activeSegment === seg}
+                className={`shrink-0 rounded-xl px-4 sm:px-8 font-bold text-[11px] uppercase tracking-wider transition-all h-10 ${
                   activeSegment === seg 
                     ? "bg-white text-[#0F172A] shadow-md border border-slate-100" 
                     : "text-slate-400 hover:text-slate-600"
@@ -265,10 +264,10 @@ export default function NAIS() {
             ))}
           </div>
 
-          <Card className="border-none shadow-xl rounded-3xl overflow-hidden bg-white border border-slate-100">
-            <CardHeader className="bg-[#0F172A] text-white flex flex-row items-center justify-between p-6">
+          <Card className="shadow-xl rounded-2xl overflow-hidden bg-white border border-slate-100">
+            <CardHeader className="bg-[#0F172A] text-white flex flex-col gap-3 space-y-0 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
               <CardTitle className="text-lg flex items-center gap-2 font-bold"><Trophy className="h-5 w-5 text-amber-400" />Ranking Standings</CardTitle>
-              <div className="relative w-72">
+              <div className="relative w-full sm:w-72">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <Input 
                   placeholder="Search agent..." 
@@ -282,10 +281,10 @@ export default function NAIS() {
               <Table>
                 <TableHeader className="bg-slate-50 border-b">
                   <TableRow>
-                    <TableHead className="w-24 text-center font-bold text-slate-900">RANK</TableHead>
+                    <TableHead className="w-14 text-center font-bold text-slate-900 sm:w-24">RANK</TableHead>
                     <TableHead className="font-bold text-slate-900">AGENT DETAILS</TableHead>
-                    <TableHead className="font-bold text-slate-900">DESIGNATION</TableHead>
-                    <TableHead className="text-right font-bold pr-8 text-slate-900">TOTAL AFYC</TableHead>
+                    <TableHead className="hidden font-bold text-slate-900 md:table-cell">DESIGNATION</TableHead>
+                    <TableHead className="text-right font-bold pr-4 sm:pr-8 text-slate-900">TOTAL AFYC</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -298,15 +297,15 @@ export default function NAIS() {
                            {segmentRank <= 3 ? (segmentRank === 1 ? "🥇" : segmentRank === 2 ? "🥈" : "🥉") : <span className="text-slate-400">#{segmentRank}</span>}
                         </TableCell>
                         <TableCell>
-                          <div className={`font-bold uppercase text-sm ${isMe ? "text-blue-900" : "text-slate-900"}`}>{agent.name} {isMe && <Badge className="ml-2 bg-blue-500 text-white text-[8px] h-4">YOU</Badge>}</div>
-                          <div className="text-[10px] text-slate-400 font-mono tracking-tighter">{agent.agentCode}</div>
+                          <div className={`break-words font-bold uppercase text-sm ${isMe ? "text-blue-900" : "text-slate-900"}`}>{agent.name} {isMe && <Badge className="ml-2 bg-blue-500 text-white text-[10px] h-4">YOU</Badge>}</div>
+                          <div className="text-[10px] text-slate-400 font-mono tracking-tighter">{agent.agentCode}<span className="md:hidden"> · {agent.designation}</span></div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden md:table-cell">
                           <Badge variant="outline" className={`text-[10px] font-bold uppercase ${isMe ? "bg-blue-100 border-blue-200 text-blue-700" : "text-slate-600"}`}>
                             {agent.designation} 
                           </Badge>
                         </TableCell>
-                        <TableCell className={`text-right font-black pr-8 text-base ${isMe ? "text-blue-700" : "text-slate-900"}`}>{agent.afyc.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                        <TableCell className={`whitespace-nowrap text-right font-bold pr-4 sm:pr-8 text-sm sm:text-base ${isMe ? "text-blue-700" : "text-slate-900"}`}>{agent.afyc.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                       </TableRow>
                     );
                   }) : (
@@ -315,8 +314,8 @@ export default function NAIS() {
                 </TableBody>
               </Table>
               {visibleCount < finalParticipants.length && (
-                <div className="p-8 flex justify-center border-t bg-slate-50/50">
-                  <Button onClick={() => setVisibleCount(v => v + 20)} variant="outline" className="rounded-xl px-12 h-11"><ChevronDown className="h-4 w-4 mr-2" />Show More</Button>
+                <div className="p-4 sm:p-8 flex justify-center border-t bg-slate-50/50">
+                  <Button onClick={() => setVisibleCount(v => v + 20)} variant="outline" className="rounded-xl px-8 h-11 sm:px-12"><ChevronDown className="h-4 w-4 mr-2" />Show More</Button>
                 </div>
               )}
             </CardContent>
@@ -337,12 +336,12 @@ interface StatBoxProps {
 
 function StatBox({ title, value, icon, subtitle }: StatBoxProps) {
   return (
-    <Card className="border-none shadow-md bg-white rounded-3xl overflow-hidden group hover:shadow-lg transition-all border border-slate-100">
-      <CardContent className="p-6">
-        <div className="flex justify-between items-start mb-4">
-          <div className="p-3 bg-slate-50 rounded-2xl group-hover:scale-110 transition-transform">{icon}</div>
+    <Card className="shadow-md bg-white rounded-2xl overflow-hidden group hover:shadow-lg transition-all border border-slate-100">
+      <CardContent className="p-4 sm:p-6">
+        <div className="flex justify-between items-start mb-3 sm:mb-4">
+          <div className="p-2 sm:p-3 bg-slate-50 rounded-2xl">{icon}</div>
         </div>
-        <div><p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{title}</p><div className="flex items-baseline gap-2"><h2 className="text-4xl font-black text-slate-900">{value.toLocaleString()}</h2></div><p className="text-[11px] text-slate-400 mt-1 font-medium italic">{subtitle}</p></div>
+        <div><p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-tight mb-1">{title}</p><div className="flex items-baseline gap-2"><p className="text-2xl font-bold text-slate-900 sm:text-3xl">{value.toLocaleString()}</p></div><p className="text-[11px] text-slate-400 mt-1">{subtitle}</p></div>
       </CardContent>
     </Card>
   );
