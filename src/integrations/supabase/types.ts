@@ -268,6 +268,10 @@ export type Database = {
         Args: { p_agent_code: string; p_user_email: string; p_force?: boolean }
         Returns: { agent_code: string; full_name: string }[]
       }
+      admin_profile_emails: {
+        Args: Record<PropertyKey, never>
+        Returns: { agent_code: string; email: string | null }[]
+      }
       admin_unlink_agent: {
         Args: { p_agent_code: string }
         Returns: undefined

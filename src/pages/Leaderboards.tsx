@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { PROFILE_COLUMNS } from "@/lib/profiles";
 import type { Database } from "@/integrations/supabase/types";
 import { 
   Trophy, 
@@ -58,7 +59,8 @@ import { isActiveAgent, normalizeName, rankCategory } from "@/lib/ranks";
 import { fetchAll } from "@/lib/fetchAll";
 
 // --- TYPES & INTERFACES ---
-type Profile = Database["public"]["Tables"]["profiles"]["Row"];
+// Agents can't read emails (see lib/profiles.ts).
+type Profile = Omit<Database["public"]["Tables"]["profiles"]["Row"], "email">;
 type CaseRow = Pick<
   Database["public"]["Tables"]["cases"]["Row"],
   "id" | "premium" | "status" | "agent_id" | "credited_agent_id" | "submission_date_timestamp" | "enforce_date"
@@ -337,7 +339,7 @@ export default function Leaderboards() {
       try {
         setLoadingData(true);
         const [profilesData, casesData] = await Promise.all([
-          fetchAll(() => supabase.from('profiles').select('*').order('id')),
+          fetchAll(() => supabase.from('profiles').select(PROFILE_COLUMNS).order('id')),
           fetchAll(() =>
             supabase
               .from('cases')

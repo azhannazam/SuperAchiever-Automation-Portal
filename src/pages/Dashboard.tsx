@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { supabase } from "@/integrations/supabase/client";
+import { PROFILE_COLUMNS } from "@/lib/profiles";
 import type { Database } from "@/integrations/supabase/types";
 import {
   FileText,
@@ -51,7 +52,8 @@ import {
 } from "@/components/ui/select";
 
 type CaseData = Database["public"]["Tables"]["cases"]["Row"];
-type Profile = Database["public"]["Tables"]["profiles"]["Row"];
+// Agents can't read emails (see lib/profiles.ts).
+type Profile = Omit<Database["public"]["Tables"]["profiles"]["Row"], "email">;
 
 interface Alert {
   id: string;
@@ -160,7 +162,7 @@ export default function Dashboard() {
         const [{ data: me }, casesData, profilesData] = await Promise.all([
           supabase.from("profiles").select("agent_code").eq("id", user.id).maybeSingle(),
           fetchAll(() => supabase.from("cases").select("*").order("id")),
-          fetchAll(() => supabase.from("profiles").select("*").order("id")),
+          fetchAll(() => supabase.from("profiles").select(PROFILE_COLUMNS).order("id")),
         ]);
         if (cancelled) return;
         // Persistency / CPD uploads for contest progress (optional: missing -> shown as "needs data").

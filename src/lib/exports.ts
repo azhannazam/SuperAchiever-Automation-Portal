@@ -2,6 +2,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { fetchAll } from "@/lib/fetchAll";
+import { PROFILE_COLUMNS, adminProfileEmails } from "@/lib/profiles";
 import { creditedAgent, premiumOf, submissionDate } from "@/lib/caseRules";
 import { isAFYCEligible, statusLabel } from "@/lib/caseStatus";
 import { downloadCsv, mytIsoDate, toCsv } from "@/lib/csv";
@@ -57,8 +58,12 @@ export async function exportAllCases(): Promise<number> {
 
 /** Download the agent list (master listing as stored). Returns the row count. */
 export async function exportAllAgents(): Promise<number> {
-  const profiles = await fetchAll<ProfileRow>(() =>
-    supabase.from("profiles").select("*").order("agent_code", { ascending: true }));
+  const [rows, emails] = await Promise.all([
+    fetchAll<Omit<ProfileRow, "email">>(() =>
+      supabase.from("profiles").select(PROFILE_COLUMNS).order("agent_code", { ascending: true })),
+    adminProfileEmails(),
+  ]);
+  const profiles: ProfileRow[] = rows.map((p) => ({ ...p, email: emails.get(p.agent_code) ?? null }));
   downloadCsv(`Agents_${exportStamp()}.csv`, agentsCsv(profiles));
   return profiles.length;
 }
