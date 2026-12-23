@@ -4,19 +4,32 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
+import { ProtectedRoute, AdminRoute } from "@/components/auth/RouteGuards";
+import { lazy, Suspense } from "react";
+import { Loader2 } from "lucide-react";
 import Index from "./pages/Index";
-import Auth from "./pages/Auth";
-import Dashboard from "./pages/Dashboard";
-import Cases from "./pages/Cases";
-import Contests from "./pages/Contests";
-import Leaderboards from "./pages/Leaderboards";
-import Alerts from "./pages/Alerts";
-import Reports from "./pages/Reports";
-import NAIS from "./pages/NAIS"; // 1. IMPORT THE NEW PAGE
 import NotFound from "./pages/NotFound";
-import ContestMemo from "./pages/ContestMemo";
-import TodayCases from "./pages/TodayCases";
-import ProductInformation from "./pages/Product";
+import { PageLoadBoundary } from "@/components/PageLoadBoundary";
+
+// Each page is loaded the first time it's opened, so the first visit downloads far less.
+const Auth = lazy(() => import("./pages/Auth"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Cases = lazy(() => import("./pages/Cases"));
+const Contests = lazy(() => import("./pages/Contests"));
+const Leaderboards = lazy(() => import("./pages/Leaderboards"));
+const Alerts = lazy(() => import("./pages/Alerts"));
+const Reports = lazy(() => import("./pages/Reports"));
+const NAIS = lazy(() => import("./pages/NAIS"));
+const ContestMemo = lazy(() => import("./pages/ContestMemo"));
+const TodayCases = lazy(() => import("./pages/TodayCases"));
+const ProductInformation = lazy(() => import("./pages/Product"));
+
+const PageLoading = () => (
+  <div className="flex min-h-dvh items-center justify-center" role="status" aria-label="Loading">
+    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+  </div>
+);
 
 const queryClient = new QueryClient();
 
@@ -27,26 +40,27 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AuthProvider>
+          <PageLoadBoundary>
+          <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/auth" element={<Auth />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/dashboard/cases" element={<Cases />} />
-            <Route path="/dashboard/contests" element={<Contests />} />
-            <Route path="/dashboard/leaderboards" element={<Leaderboards />} />
-            <Route path="/dashboard/alerts" element={<Alerts />} />
-            <Route path="/dashboard/reports" element={<Reports />} />
-            <Route path="/dashboard/today-cases" element={<TodayCases />} />
-            <Route path="/dashboard/product" element={<ProductInformation />} />
-      
-
-            {/* 2. ADD THE NAIS ROUTE HERE */}
-            <Route path="/dashboard/nais" element={<NAIS />} />
-            <Route path="/contest-memo" element={<ContestMemo />} 
-/>
+            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+            <Route path="/dashboard/cases" element={<ProtectedRoute><Cases /></ProtectedRoute>} />
+            <Route path="/dashboard/contests" element={<ProtectedRoute><Contests /></ProtectedRoute>} />
+            <Route path="/dashboard/leaderboards" element={<ProtectedRoute><Leaderboards /></ProtectedRoute>} />
+            <Route path="/dashboard/alerts" element={<ProtectedRoute><Alerts /></ProtectedRoute>} />
+            <Route path="/dashboard/reports" element={<AdminRoute><Reports /></AdminRoute>} />
+            <Route path="/dashboard/today-cases" element={<ProtectedRoute><TodayCases /></ProtectedRoute>} />
+            <Route path="/dashboard/product" element={<ProtectedRoute><ProductInformation /></ProtectedRoute>} />
+            <Route path="/dashboard/nais" element={<ProtectedRoute><NAIS /></ProtectedRoute>} />
+            <Route path="/contest-memo" element={<ProtectedRoute><ContestMemo /></ProtectedRoute>} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </Suspense>
+          </PageLoadBoundary>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { 
   Search, 
   Download, 
@@ -24,15 +26,15 @@ import {
   ChevronDown,
   CreditCard,
   FileSpreadsheet,
-  Sparkles,
   TrendingUp,
-  Database,
+  Database as DatabaseIcon,
   Clock,
   CheckCircle2,
   RefreshCw,
   Ban,
+  HelpCircle,
 } from "lucide-react";
-import { format, parseISO, isValid, subDays, subMonths, startOfToday, endOfToday, startOfMonth, endOfMonth } from "date-fns";
+import { format, isValid } from "date-fns";
 import {
   Select,
   SelectContent,
@@ -57,22 +59,19 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import * as XLSX from "xlsx";
+import { classifyStatus, isAFYCEligible, isPostponed, statusLabel, type StatusCategory } from "@/lib/caseStatus";
+import { agentCasesOrFilter, countByStatus, creditedAgent, premiumOf, productionDate, submissionDate, totalAFYC } from "@/lib/caseRules";
+import { formatMytDate, mytMidnight, mytToday, parseDbDate } from "@/lib/myTime";
+import { fetchAll } from "@/lib/fetchAll";
+import { downloadCsv, mytIsoDate, toCsv } from "@/lib/csv";
 
-interface Case {
-  id: string;
-  policy_number: string;
-  agent_id: string;
-  client_name: string;
-  product_type: string;
-  premium: number;
-  status: string;
-  submission_date_timestamp: string;
-  enforce_date: string | null;
-  payment_frequency: string | null;
-}
+type CaseRow = Database["public"]["Tables"]["cases"]["Row"];
+// agent_id is nullable in the DB; the shared rules expect a string.
+type Case = Omit<CaseRow, "agent_id"> & { agent_id: string };
+const toCase = (row: CaseRow): Case => ({ ...row, agent_id: row.agent_id ?? "" });
 
 interface Filters {
+  /** Calendar days (local Date objects as picked); converted to MYT day bounds when filtering. */
   dateRange: {
     from: Date | null;
     to: Date | null;
@@ -83,75 +82,8 @@ interface Filters {
   paymentFrequency: string;
 }
 
-// Helper function to check if a status is declined or cancelled
-const isDeclinedOrCancelled = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('decline') || 
-         statusLower.includes('cancel') ||
-         statusLower === 'rejected';
-};
-
-// Helper function to check if a status should be included in AFYC calculation
-// Only Approved/Inforce, Pending, and Postponed count towards AFYC
-const isAFYCEligible = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  
-  // Approved/Inforce statuses
-  if (statusLower.includes('inforce') || 
-      statusLower.includes('approved') || 
-      statusLower.includes('issued')) {
-    return true;
-  }
-  
-  // Pending statuses
-  if (statusLower.includes('pending') || 
-      statusLower.includes('underwriting') || 
-      statusLower.includes('counter') || 
-      statusLower.includes('payment') ||
-      statusLower === 'entered') {
-    return true;
-  }
-  
-  // Postponed status
-  if (statusLower.includes('postponed')) {
-    return true;
-  }
-  
-  return false;
-};
-
-// Helper function to safely parse dates
-const parseDate = (dateString: string | null): Date | null => {
-  if (!dateString) return null;
-  
-  try {
-    const date = parseISO(dateString);
-    if (isValid(date)) return date;
-    
-    const timestamp = Date.parse(dateString);
-    if (!isNaN(timestamp)) return new Date(timestamp);
-    
-    return null;
-  } catch {
-    return null;
-  }
-};
-
-// Helper to format date for display
-const formatDisplayDate = (dateString: string | null): string => {
-  if (!dateString) return "-";
-  
-  const date = parseDate(dateString);
-  if (!date) return "Invalid date";
-  
-  if (date.getFullYear() === 1970 && date.getMonth() === 0 && date.getDate() === 1) {
-    return "Date not available";
-  }
-  
-  return format(date, "dd MMM yyyy");
-};
+// Format a DB date for display in Malaysia time
+const formatDisplayDate = (dateString: string | null): string => formatMytDate(parseDbDate(dateString), "-");
 
 // Format AFYC/premium values
 const formatAFYC = (value: number | null): string => {
@@ -160,62 +92,6 @@ const formatAFYC = (value: number | null): string => {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;
-};
-
-// Get status badge variant based on actual status text
-const getStatusVariant = (status: string): "approved" | "pending" | "rejected" => {
-  const statusLower = status.toLowerCase();
-  
-  // Check for approved/inforce statuses (Green)
-  if (statusLower.includes('inforce') || 
-      statusLower.includes('approved') || 
-      statusLower.includes('issued') ||
-      statusLower === 'inforce') {
-    return "approved";
-  }
-  
-  // Check for postponed (Orange/Yellow - pending category)
-  if (statusLower.includes('postponed')) {
-    return "pending";
-  }
-  
-  // Check for pending statuses (Yellow)
-  if (statusLower.includes('pending') || 
-      statusLower.includes('underwriting') || 
-      statusLower.includes('counter') || 
-      statusLower.includes('payment') ||
-      statusLower === 'entered') {
-    return "pending";
-  }
-  
-  // Check for declined/cancelled (Red)
-  if (statusLower.includes('decline') || 
-      statusLower.includes('cancel') ||
-      statusLower.includes('reject')) {
-    return "rejected";
-  }
-  
-  // Default to pending
-  return "pending";
-};
-
-// Get human-readable status label
-const getStatusLabel = (status: string): string => {
-  const statusLower = status.toLowerCase();
-  
-  if (statusLower.includes('inforce')) return "Inforce";
-  if (statusLower.includes('approved')) return "Approved";
-  if (statusLower.includes('issued')) return "Issued";
-  if (statusLower.includes('pending for underwriting')) return "Pending Underwriting";
-  if (statusLower.includes('pending for payment')) return "Pending Payment";
-  if (statusLower.includes('pending for counter offer')) return "Pending Counter Offer";
-  if (statusLower.includes('postponed')) return "Postponed";
-  if (statusLower.includes('reject')) return "Rejected";
-  if (statusLower.includes('decline')) return "Declined";
-  if (statusLower.includes('cancelled')) return "Cancelled";
-  if (statusLower.includes('entered')) return "Entered";
-  
-  return status.charAt(0).toUpperCase() + status.slice(1);
 };
 
 // Date format for inputs
@@ -237,16 +113,95 @@ const parseDateInput = (dateString: string): Date | null => {
   return null;
 };
 
+/** Does a case match the status dropdown value? Uses the shared status categories. */
+const matchesStatusFilter = (status: string | null, filter: string): boolean => {
+  const category = classifyStatus(status);
+  switch (filter) {
+    case "all":
+      return true;
+    case "inforce":
+      return category === "approved";
+    case "pending": // Pending includes Postponed (business rule)
+      return category === "pending";
+    case "postponed":
+      return isPostponed(status);
+    case "declined":
+      return category === "declined" && statusLabel(status) !== "Cancelled";
+    case "cancelled":
+      return category === "declined" && statusLabel(status) === "Cancelled";
+    case "other":
+      return category === "other";
+    default:
+      return true;
+  }
+};
+
+/** Apply all filters. Date bounds are whole MYT calendar days, end exclusive. */
+const filterCases = (cases: Case[], filters: Filters): Case[] => {
+  const searchLower = filters.search.toLowerCase();
+  const { from, to } = filters.dateRange;
+  const start = from ? mytMidnight(from.getFullYear(), from.getMonth(), from.getDate()) : null;
+  const end = to ? mytMidnight(to.getFullYear(), to.getMonth(), to.getDate() + 1) : null;
+
+  return cases.filter((c) => {
+    if (
+      searchLower &&
+      !(
+        c.policy_number?.toLowerCase().includes(searchLower) ||
+        c.client_name?.toLowerCase().includes(searchLower) ||
+        c.agent_id.toLowerCase().includes(searchLower) ||
+        creditedAgent(c).toLowerCase().includes(searchLower)
+      )
+    ) {
+      return false;
+    }
+    if (!matchesStatusFilter(c.status, filters.status)) return false;
+    if (filters.paymentFrequency !== "all" && c.payment_frequency !== filters.paymentFrequency) return false;
+    if (start || end) {
+      // Same period rule as the Dashboard: approved cases count on their enforce
+      // date (fallback submission date), others on their submission date.
+      const d = productionDate(c);
+      if (!d) return false;
+      if (start && d.getTime() < start.getTime()) return false;
+      if (end && d.getTime() >= end.getTime()) return false;
+    }
+    return true;
+  });
+};
+
+const statusStyles: Record<StatusCategory, string> = {
+  approved: "bg-emerald-100 text-emerald-700 border-emerald-200",
+  pending: "bg-amber-100 text-amber-700 border-amber-200",
+  declined: "bg-rose-100 text-rose-700 border-rose-200",
+  other: "bg-slate-100 text-slate-700 border-slate-200",
+};
+
+const statusIcons: Record<StatusCategory, JSX.Element> = {
+  approved: <CheckCircle2 className="h-3 w-3 mr-1" />,
+  pending: <Clock className="h-3 w-3 mr-1" />,
+  declined: <Ban className="h-3 w-3 mr-1" />,
+  other: <HelpCircle className="h-3 w-3 mr-1" />,
+};
+
+const StatusBadge = ({ status }: { status: string | null }) => {
+  const category = classifyStatus(status);
+  const style = isPostponed(status) ? "bg-orange-100 text-orange-700 border-orange-200" : statusStyles[category];
+  return (
+    <Badge variant="outline" className={cn("font-medium", style)}>
+      {statusIcons[category]}
+      {statusLabel(status)}
+    </Badge>
+  );
+};
+
 const paymentFrequencyOptions = ["all", "Monthly", "Yearly", "Quarterly"];
 
 export default function Cases() {
-  const { user, role, isLoading } = useAuth();
+  const { user, isLoading, isAdmin } = useAuth();
   const [allCases, setAllCases] = useState<Case[]>([]); // ALL cases for stats
-  const [displayCases, setDisplayCases] = useState<Case[]>([]); // Paginated cases for table
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filters, setFilters] = useState<Filters>({
@@ -262,21 +217,58 @@ export default function Cases() {
   });
   const [fromCalendarOpen, setFromCalendarOpen] = useState(false);
   const [toCalendarOpen, setToCalendarOpen] = useState(false);
+  // Ignore responses from superseded requests (e.g. role resolving mid-fetch).
+  const requestId = useRef(0);
 
   const PAGE_SIZE = 50;
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
+  const userId = user?.id;
+
+  const fetchAllCases = useCallback(async () => {
+    if (!userId) return;
+    const thisRequest = ++requestId.current;
+    try {
+      setLoading(true);
+      setCurrentPage(1);
+
+      let agentCode: string | null = null;
+      if (!isAdmin) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('agent_code')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (!profile?.agent_code) {
+          if (thisRequest === requestId.current) setAllCases([]);
+          return;
+        }
+        agentCode = profile.agent_code;
+      }
+
+      // Paged fetch (PostgREST caps each request at 1000 rows); agents get their
+      // credited cases server-side so transferred cases follow the credited agent.
+      const rows = await fetchAll<CaseRow>(() => {
+        let query = supabase.from("cases").select("*");
+        if (agentCode) query = query.or(agentCasesOrFilter(agentCode));
+        return query.order("id");
+      });
+
+      if (thisRequest !== requestId.current) return;
+      const cases = rows.map(toCase);
+      // Newest submission first; cases without a valid date last.
+      cases.sort((x, y) => (submissionDate(y)?.getTime() ?? -Infinity) - (submissionDate(x)?.getTime() ?? -Infinity));
+      setAllCases(cases);
+    } catch (error) {
+      console.error("Error fetching cases:", error);
+      toast.error("Failed to load cases");
+    } finally {
+      if (thisRequest === requestId.current) setLoading(false);
+    }
+  }, [userId, isAdmin]);
 
   useEffect(() => {
-    if (user) {
-      fetchAllCases();
-    }
-  }, [user, role]);
-
-  useEffect(() => {
-    if (allCases.length > 0) {
-      applyFiltersAndPaginate();
-    }
-  }, [allCases, filters, currentPage]);
+    fetchAllCases();
+  }, [fetchAllCases]);
 
   useEffect(() => {
     if (filters.dateRange.from) {
@@ -292,114 +284,23 @@ export default function Cases() {
     }
   }, [filters.dateRange]);
 
+  // Derived from data + filters so an empty refresh never leaves stale rows on screen.
+  const filteredCases = useMemo(() => filterCases(allCases, filters), [allCases, filters]);
+  const displayCases = useMemo(() => filteredCases.slice(0, currentPage * PAGE_SIZE), [filteredCases, currentPage]);
+  const hasMore = filteredCases.length > displayCases.length;
+  const counts = useMemo(() => countByStatus(filteredCases), [filteredCases]);
+  const totalPremiumSum = useMemo(() => totalAFYC(filteredCases), [filteredCases]);
+
+  const updateFilters = (patch: Partial<Filters>) => {
+    setFilters(prev => ({ ...prev, ...patch }));
+    setCurrentPage(1);
+  };
+
   const refreshData = async () => {
     setRefreshing(true);
     await fetchAllCases();
     toast.success("Data refreshed");
     setRefreshing(false);
-  };
-
-  const fetchAllCases = async () => {
-    try {
-      setLoading(true);
-      setCurrentPage(1);
-      
-      let query = supabase.from("cases").select("*");
-      
-      if (!isAdmin) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('agent_code')
-          .eq('id', user?.id)
-          .maybeSingle();
-        
-        if (profile?.agent_code) {
-          query = query.eq('agent_id', profile.agent_code);
-        } else {
-          setAllCases([]);
-          setDisplayCases([]);
-          setLoading(false);
-          return;
-        }
-      }
-      
-      const { data, error } = await query.order("submission_date_timestamp", { ascending: false });
-      
-      if (error) throw error;
-      
-      setAllCases(data || []);
-      setHasMore((data?.length || 0) > PAGE_SIZE);
-      
-    } catch (error) {
-      console.error("Error fetching cases:", error);
-      toast.error("Failed to load cases");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const applyFiltersAndPaginate = () => {
-    let filtered = [...allCases];
-
-    // Apply search filter
-    if (filters.search) {
-      const searchLower = filters.search.toLowerCase();
-      filtered = filtered.filter(
-        (c) =>
-          c.policy_number?.toLowerCase().includes(searchLower) ||
-          c.client_name?.toLowerCase().includes(searchLower) ||
-          c.agent_id?.toLowerCase().includes(searchLower)
-      );
-    }
-
-    // Apply status filter
-    if (filters.status !== "all") {
-      filtered = filtered.filter((c) => {
-        const statusLower = c.status.toLowerCase();
-        const filterLower = filters.status.toLowerCase();
-        
-        if (filterLower === 'inforce') {
-          return statusLower.includes('inforce') || statusLower.includes('approved') || statusLower.includes('issued');
-        } else if (filterLower === 'pending') {
-          return statusLower.includes('pending') || statusLower.includes('underwriting') || statusLower.includes('counter') || statusLower.includes('payment') || statusLower === 'entered';
-        } else if (filterLower === 'postponed') {
-          return statusLower.includes('postponed');
-        } else if (filterLower === 'declined') {
-          return statusLower.includes('decline');
-        } else if (filterLower === 'cancelled') {
-          return statusLower.includes('cancel');
-        }
-        return c.status.toLowerCase() === filterLower;
-      });
-    }
-
-    // Apply payment frequency filter
-    if (filters.paymentFrequency !== "all") {
-      filtered = filtered.filter((c) => c.payment_frequency === filters.paymentFrequency);
-    }
-
-    // Apply date range filter
-    if (filters.dateRange.from) {
-      filtered = filtered.filter((c) => {
-        const caseDate = parseDate(c.submission_date_timestamp);
-        return caseDate ? caseDate >= filters.dateRange.from! : false;
-      });
-    }
-
-    if (filters.dateRange.to) {
-      filtered = filtered.filter((c) => {
-        const caseDate = parseDate(c.submission_date_timestamp);
-        const endDate = new Date(filters.dateRange.to!);
-        endDate.setDate(endDate.getDate() + 1);
-        return caseDate ? caseDate <= endDate : false;
-      });
-    }
-
-    // Apply pagination for display
-    const start = 0;
-    const end = currentPage * PAGE_SIZE;
-    setDisplayCases(filtered.slice(start, end));
-    setHasMore(filtered.length > end);
   };
 
   const loadMoreCases = () => {
@@ -409,43 +310,40 @@ export default function Cases() {
     setTimeout(() => setLoadingMore(false), 300);
   };
 
+  // Presets are Malaysia calendar days, whatever the device timezone.
   const handleDatePreset = (preset: string) => {
-    const today = new Date();
+    const t = mytToday();
+    const day = (offsetMonths: number, d: number) => new Date(t.year, t.month + offsetMonths, d);
     let from: Date | null = null;
     let to: Date | null = null;
 
     switch (preset) {
       case "today":
-        from = startOfToday();
-        to = endOfToday();
+        from = day(0, t.day);
+        to = day(0, t.day);
         break;
       case "yesterday":
-        from = subDays(startOfToday(), 1);
-        to = subDays(endOfToday(), 1);
+        from = day(0, t.day - 1);
+        to = day(0, t.day - 1);
         break;
       case "thisMonth":
-        from = startOfMonth(today);
-        to = endOfMonth(today);
+        from = day(0, 1);
+        to = day(1, 0);
         break;
       case "pastMonth":
-        from = startOfMonth(subMonths(today, 1));
-        to = endOfMonth(subMonths(today, 1));
+        from = day(-1, 1);
+        to = day(0, 0);
         break;
       case "past3Months":
-        from = subMonths(today, 3);
-        to = today;
+        from = day(-3, t.day);
+        to = day(0, t.day);
         break;
       default:
         from = null;
         to = null;
     }
 
-    setFilters(prev => ({
-      ...prev,
-      dateRange: { from, to },
-      datePreset: preset
-    }));
-    setCurrentPage(1);
+    updateFilters({ dateRange: { from, to }, datePreset: preset });
   };
 
   const handleDateInputChange = (type: 'from' | 'to', value: string) => {
@@ -453,46 +351,26 @@ export default function Cases() {
     
     const date = parseDateInput(value);
     if (date) {
-      setFilters(prev => ({
-        ...prev,
-        dateRange: { ...prev.dateRange, [type]: date },
-        datePreset: "custom"
-      }));
-      setCurrentPage(1);
+      updateFilters({ dateRange: { ...filters.dateRange, [type]: date }, datePreset: "custom" });
     }
   };
 
   const handleDateInputBlur = (type: 'from' | 'to') => {
     if (!dateInputs[type]) {
-      setFilters(prev => ({
-        ...prev,
-        dateRange: { ...prev.dateRange, [type]: null },
-        datePreset: "custom"
-      }));
-      setCurrentPage(1);
+      updateFilters({ dateRange: { ...filters.dateRange, [type]: null }, datePreset: "custom" });
     }
   };
 
   const handleFromDateSelect = (date: Date | undefined) => {
     if (date) {
-      setFilters(prev => ({
-        ...prev,
-        dateRange: { ...prev.dateRange, from: date },
-        datePreset: "custom"
-      }));
-      setCurrentPage(1);
+      updateFilters({ dateRange: { ...filters.dateRange, from: date }, datePreset: "custom" });
     }
     setFromCalendarOpen(false);
   };
 
   const handleToDateSelect = (date: Date | undefined) => {
     if (date) {
-      setFilters(prev => ({
-        ...prev,
-        dateRange: { ...prev.dateRange, to: date },
-        datePreset: "custom"
-      }));
-      setCurrentPage(1);
+      updateFilters({ dateRange: { ...filters.dateRange, to: date }, datePreset: "custom" });
     }
     setToCalendarOpen(false);
   };
@@ -518,64 +396,10 @@ export default function Cases() {
     return count;
   };
 
-  const getFilteredCases = () => {
-    let filtered = [...allCases];
+  const pct = (n: number, total: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
-    if (filters.search) {
-      const searchLower = filters.search.toLowerCase();
-      filtered = filtered.filter(
-        (c) =>
-          c.policy_number?.toLowerCase().includes(searchLower) ||
-          c.client_name?.toLowerCase().includes(searchLower) ||
-          c.agent_id?.toLowerCase().includes(searchLower)
-      );
-    }
-
-    if (filters.status !== "all") {
-      filtered = filtered.filter((c) => {
-        const statusLower = c.status.toLowerCase();
-        const filterLower = filters.status.toLowerCase();
-        
-        if (filterLower === 'inforce') {
-          return statusLower.includes('inforce') || statusLower.includes('approved') || statusLower.includes('issued');
-        } else if (filterLower === 'pending') {
-          return statusLower.includes('pending') || statusLower.includes('underwriting') || statusLower.includes('counter') || statusLower.includes('payment') || statusLower === 'entered';
-        } else if (filterLower === 'postponed') {
-          return statusLower.includes('postponed');
-        } else if (filterLower === 'declined') {
-          return statusLower.includes('decline');
-        } else if (filterLower === 'cancelled') {
-          return statusLower.includes('cancel');
-        }
-        return c.status.toLowerCase() === filterLower;
-      });
-    }
-
-    if (filters.paymentFrequency !== "all") {
-      filtered = filtered.filter((c) => c.payment_frequency === filters.paymentFrequency);
-    }
-
-    if (filters.dateRange.from) {
-      filtered = filtered.filter((c) => {
-        const caseDate = parseDate(c.submission_date_timestamp);
-        return caseDate ? caseDate >= filters.dateRange.from! : false;
-      });
-    }
-
-    if (filters.dateRange.to) {
-      filtered = filtered.filter((c) => {
-        const caseDate = parseDate(c.submission_date_timestamp);
-        const endDate = new Date(filters.dateRange.to!);
-        endDate.setDate(endDate.getDate() + 1);
-        return caseDate ? caseDate <= endDate : false;
-      });
-    }
-
-    return filtered;
-  };
-
-  const handleExportStyledExcel = () => {
-    const filteredForExport = getFilteredCases();
+  const handleExportStyledExcel = async () => {
+    const filteredForExport = filteredCases;
     
     if (filteredForExport.length === 0) {
       toast.error("No data to export based on current filters.");
@@ -585,7 +409,10 @@ export default function Cases() {
     setExporting(true);
 
     try {
+      const XLSX = await import("xlsx"); // loaded only when exporting
       const wb = XLSX.utils.book_new();
+      const exportCounts = countByStatus(filteredForExport);
+      const exportAFYC = totalAFYC(filteredForExport);
 
       const coverData = [
         ["SUPERACHIEVER"],
@@ -600,11 +427,12 @@ export default function Cases() {
         [`Search Query: ${filters.search || "None"}`],
         [""],
         ["Report Summary"],
-        [`Total Cases: ${filteredForExport.length}`],
-        [`Total AFYC (Approved + Pending + Postponed): ${calculateTotalPremium(filteredForExport).toLocaleString()}`],
-        [`Approved/Inforce Cases: ${filteredForExport.filter(c => getStatusVariant(c.status) === "approved").length}`],
-        [`Pending Cases (incl. Postponed): ${filteredForExport.filter(c => getStatusVariant(c.status) === "pending").length}`],
-        [`Declined/Cancelled Cases: ${filteredForExport.filter(c => isDeclinedOrCancelled(c.status)).length}`],
+        [`Total Cases: ${exportCounts.total}`],
+        [`Total AFYC (Approved + Pending + Postponed): ${exportAFYC.toLocaleString()}`],
+        [`Approved/Inforce Cases: ${exportCounts.approved}`],
+        [`Pending Cases (incl. Postponed): ${exportCounts.pending}`],
+        [`Declined/Cancelled Cases: ${exportCounts.declined}`],
+        [`Other Cases: ${exportCounts.other}`],
         [""],
         ["Prepared by: SuperAchiever System"],
         ["This report is auto-generated by SuperAchiever Data Management System"],
@@ -617,17 +445,13 @@ export default function Cases() {
       const exportData = filteredForExport.map((c, index) => ({
         "No.": index + 1,
         "Policy Number": c.policy_number,
-        "Agent ID": c.agent_id,
-        "Agent Name": c.client_name,
+        "Agent ID": creditedAgent(c),
+        "Agent Name": c.client_name ?? "",
         "Product": c.product_type || "N/A",
-        "AFYC (RM)": (c.premium || 0).toFixed(0),
-        "Status": getStatusLabel(c.status),
-        "Submission Date": c.submission_date_timestamp 
-          ? format(parseDate(c.submission_date_timestamp) || new Date(), "dd MMM yyyy") 
-          : "N/A",
-        "Enforce Date": c.enforce_date 
-          ? format(parseDate(c.enforce_date) || new Date(), "dd MMM yyyy") 
-          : "N/A",
+        "AFYC (RM)": premiumOf(c).toFixed(0),
+        "Status": statusLabel(c.status),
+        "Submission Date": formatMytDate(submissionDate(c), "N/A"),
+        "Enforce Date": formatMytDate(parseDbDate(c.enforce_date), "N/A"),
         "Payment Frequency": c.payment_frequency || "N/A",
         "Included in AFYC": isAFYCEligible(c.status) ? "Yes" : "No"
       }));
@@ -639,10 +463,7 @@ export default function Cases() {
       ];
       XLSX.utils.book_append_sheet(wb, wsData, "All Cases");
 
-      const approvedCount = filteredForExport.filter(c => getStatusVariant(c.status) === "approved").length;
-      const pendingCount = filteredForExport.filter(c => getStatusVariant(c.status) === "pending").length;
-      const declinedCancelledCount = filteredForExport.filter(c => isDeclinedOrCancelled(c.status)).length;
-      
+      const total = exportCounts.total;
       const summaryData = [
         { "Metric": "Report Information", "Value": "" },
         { "Metric": "Report Date", "Value": format(new Date(), "dd MMMM yyyy") },
@@ -650,14 +471,15 @@ export default function Cases() {
         { "Metric": "Generated By", "Value": user?.email || "System" },
         { "Metric": "", "Value": "" },
         { "Metric": "Production Summary", "Value": "" },
-        { "Metric": "Total Cases", "Value": filteredForExport.length },
-        { "Metric": "Total AFYC (Approved + Pending + Postponed)", "Value": `RM ${calculateTotalPremium(filteredForExport).toLocaleString()}` },
-        { "Metric": "Average AFYC per Case", "Value": filteredForExport.length > 0 ? `RM ${Math.round(calculateTotalPremium(filteredForExport) / filteredForExport.length).toLocaleString()}` : "RM 0" },
+        { "Metric": "Total Cases", "Value": total },
+        { "Metric": "Total AFYC (Approved + Pending + Postponed)", "Value": `RM ${exportAFYC.toLocaleString()}` },
+        { "Metric": "Average AFYC per Case", "Value": total > 0 ? `RM ${Math.round(exportAFYC / total).toLocaleString()}` : "RM 0" },
         { "Metric": "", "Value": "" },
         { "Metric": "Status Breakdown", "Value": "" },
-        { "Metric": "Approved/Inforce Cases", "Value": `${approvedCount} (${filteredForExport.length > 0 ? Math.round((approvedCount / filteredForExport.length) * 100) : 0}%)` },
-        { "Metric": "Pending Cases (incl. Postponed)", "Value": `${pendingCount} (${filteredForExport.length > 0 ? Math.round((pendingCount / filteredForExport.length) * 100) : 0}%)` },
-        { "Metric": "Declined/Cancelled Cases", "Value": `${declinedCancelledCount} (${filteredForExport.length > 0 ? Math.round((declinedCancelledCount / filteredForExport.length) * 100) : 0}%)` },
+        { "Metric": "Approved/Inforce Cases", "Value": `${exportCounts.approved} (${pct(exportCounts.approved, total)}%)` },
+        { "Metric": "Pending Cases (incl. Postponed)", "Value": `${exportCounts.pending} (${pct(exportCounts.pending, total)}%)` },
+        { "Metric": "Declined/Cancelled Cases", "Value": `${exportCounts.declined} (${pct(exportCounts.declined, total)}%)` },
+        { "Metric": "Other Cases", "Value": `${exportCounts.other} (${pct(exportCounts.other, total)}%)` },
       ];
       
       const wsSummary = XLSX.utils.json_to_sheet(summaryData);
@@ -680,7 +502,7 @@ export default function Cases() {
   };
 
   const handleExportCSV = () => {
-    const filteredForExport = getFilteredCases();
+    const filteredForExport = filteredCases;
     
     if (filteredForExport.length === 0) {
       toast.error("No data to export based on current filters.");
@@ -692,71 +514,31 @@ export default function Cases() {
       "Status", "Submission Date", "Enforce Date", "Payment Frequency", "Included in AFYC"
     ];
     
-    const csvContent = [
-      headers.join(","),
-      ...filteredForExport.map(c => [
+    const csvContent = toCsv(
+      headers,
+      filteredForExport.map(c => [
         c.policy_number,
-        c.agent_id,
-        `"${c.client_name.replace(/"/g, '""')}"`,
-        `"${c.product_type || "N/A"}"`,
-        (c.premium || 0).toFixed(0),
-        getStatusLabel(c.status),
-        c.submission_date_timestamp ? format(parseDate(c.submission_date_timestamp) || new Date(), "yyyy-MM-dd") : "N/A",
-        c.enforce_date ? format(parseDate(c.enforce_date) || new Date(), "yyyy-MM-dd") : "N/A",
+        creditedAgent(c),
+        c.client_name,
+        c.product_type || "N/A",
+        premiumOf(c).toFixed(0),
+        statusLabel(c.status),
+        mytIsoDate(submissionDate(c)),
+        mytIsoDate(parseDbDate(c.enforce_date)),
         c.payment_frequency || "N/A",
         isAFYCEligible(c.status) ? "Yes" : "No"
-      ].join(","))
-    ].join("\n");
+      ])
+    );
 
     const dateStr = format(new Date(), "yyyyMMdd_HHmm");
     const filterStr = filters.status !== "all" ? `_${filters.status}` : "";
-    const filename = `Cases_Report${filterStr}_${dateStr}.csv`;
-
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
-    link.setAttribute("download", filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`Cases_Report${filterStr}_${dateStr}.csv`, csvContent);
     
     toast.success(`Exported ${filteredForExport.length} cases to CSV`);
   };
 
-  const calculateTotalPremium = (casesToCalculate: Case[]) => {
-    return casesToCalculate
-      .filter(c => isAFYCEligible(c.status))
-      .reduce((sum, c) => sum + (c.premium || 0), 0);
-  };
-
-  const StatusBadge = ({ status }: { status: string }) => {
-    const variant = getStatusVariant(status);
-    const label = getStatusLabel(status);
-    const isPostponed = status.toLowerCase().includes('postponed');
-    
-    const variantStyles = {
-      approved: "bg-emerald-100 text-emerald-700 border-emerald-200",
-      pending: isPostponed ? "bg-orange-100 text-orange-700 border-orange-200" : "bg-amber-100 text-amber-700 border-amber-200",
-      rejected: "bg-rose-100 text-rose-700 border-rose-200"
-    };
-    
-    const icons = {
-      approved: <CheckCircle2 className="h-3 w-3 mr-1" />,
-      pending: <Clock className="h-3 w-3 mr-1" />,
-      rejected: <Ban className="h-3 w-3 mr-1" />
-    };
-    
-    return (
-      <Badge variant="outline" className={cn("font-medium", variantStyles[variant])}>
-        {icons[variant]}
-        {label}
-      </Badge>
-    );
-  };
-
   if (isLoading) return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
+    <div className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
       <div className="text-center space-y-4 animate-fade-in">
         <div className="relative">
           <Loader2 className="h-16 w-16 animate-spin text-primary mx-auto" />
@@ -769,140 +551,137 @@ export default function Cases() {
   
   if (!user) return <Navigate to="/auth" replace />;
 
-  const filteredForStats = getFilteredCases();
-  const totalCasesCount = filteredForStats.length;
-  const approvedCount = filteredForStats.filter(c => getStatusVariant(c.status) === "approved").length;
-  const pendingCount = filteredForStats.filter(c => getStatusVariant(c.status) === "pending").length;
-  const declinedCancelledCount = filteredForStats.filter(c => isDeclinedOrCancelled(c.status)).length;
-  const totalPremiumSum = calculateTotalPremium(filteredForStats);
-
   return (
     <DashboardLayout>
       <div className="space-y-6 animate-fade-in">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1 animate-slide-in-right">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-primary/10 to-primary/5">
-                <Database className="h-8 w-8 text-primary" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-                  {isAdmin ? "Global Case Management" : "My Cases"}
-                  <Sparkles className="h-4 w-4 text-primary animate-pulse" />
-                </h1>
-                <p className="text-muted-foreground text-sm">
-                  {isAdmin ? "Full archive of all cases with advanced filtering" : "Your case history"}
-                </p>
-              </div>
-            </div>
-          </div>
-          
-          {isAdmin && filteredForStats.length > 0 && (
-            <div className="flex items-center gap-2 animate-slide-in-left">
-              <Button 
-                variant="outline" 
+        <PageHeader
+          title={isAdmin ? "Global Case Management" : "My Cases"}
+          description={isAdmin ? "Full archive of all cases with advanced filtering" : "Your case history"}
+          icon={DatabaseIcon}
+          actions={
+            <>
+              <Button
+                variant="outline"
                 size="sm"
                 onClick={refreshData}
                 disabled={refreshing}
-                className="gap-2"
+                className="h-10 gap-2 sm:h-9"
               >
                 <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
                 Refresh
               </Button>
-              <Button 
-                onClick={handleExportStyledExcel} 
-                disabled={exporting}
-                className="gap-2 bg-gradient-to-r from-emerald-500 to-green-500 hover:from-emerald-600 hover:to-green-600 shadow-lg transition-all duration-300 transform hover:scale-105 active:scale-95"
-              >
-                {exporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <FileSpreadsheet className="h-4 w-4" />
-                )} 
-                Export Excel
-              </Button>
-              <Button 
-                onClick={handleExportCSV} 
-                variant="outline"
-                className="gap-2"
-              >
-                <Download className="h-4 w-4" /> 
-                CSV
-              </Button>
-            </div>
-          )}
-        </div>
+              {filteredCases.length > 0 && (
+                <>
+                  <Button
+                    onClick={handleExportStyledExcel}
+                    disabled={exporting}
+                    className="h-10 gap-2 bg-gradient-to-r from-emerald-500 to-green-500 shadow-lg transition-all duration-300 hover:from-emerald-600 hover:to-green-600 active:scale-95"
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FileSpreadsheet className="h-4 w-4" />
+                    )}
+                    Export Excel
+                  </Button>
+                  <Button
+                    onClick={handleExportCSV}
+                    variant="outline"
+                    className="h-10 gap-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    CSV
+                  </Button>
+                </>
+              )}
+            </>
+          }
+        />
 
         {/* Stats Cards - Now showing accurate counts from all cases */}
-        <div className="grid gap-4 md:grid-cols-5">
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-blue-50 to-white">
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-blue-100 p-3">
-                <Database className="h-6 w-6 text-blue-600" />
+        <div className={cn("grid grid-cols-2 gap-4", counts.other > 0 ? "lg:grid-cols-3 2xl:grid-cols-6" : "lg:grid-cols-3 2xl:grid-cols-5")}>
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-blue-50 to-white">
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-blue-100 p-3 sm:block">
+                <DatabaseIcon className="h-6 w-6 text-blue-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-blue-900">{totalCasesCount.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest">Total Cases</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-blue-900 sm:text-2xl">{counts.total.toLocaleString()}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-500">Total Cases</p>
               </div>
             </CardContent>
           </Card>
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.1s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-emerald-100 p-3">
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-emerald-50 to-white" style={{ animationDelay: "0.1s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-emerald-100 p-3 sm:block">
                 <CheckCircle2 className="h-6 w-6 text-emerald-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-emerald-900">{approvedCount.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-emerald-500 uppercase tracking-widest">Approved/Inforce</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-emerald-900 sm:text-2xl">{counts.approved.toLocaleString()}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-500">Approved/Inforce</p>
               </div>
             </CardContent>
           </Card>
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-amber-50 to-white" style={{ animationDelay: "0.2s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-amber-100 p-3">
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-amber-50 to-white" style={{ animationDelay: "0.2s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-amber-100 p-3 sm:block">
                 <Clock className="h-6 w-6 text-amber-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-amber-900">{pendingCount.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest">Pending (incl. Postponed)</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-amber-900 sm:text-2xl">{counts.pending.toLocaleString()}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-amber-500">Pending (incl. Postponed)</p>
               </div>
             </CardContent>
           </Card>
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-rose-50 to-white" style={{ animationDelay: "0.3s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-rose-100 p-3">
+          <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-rose-50 to-white" style={{ animationDelay: "0.3s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-rose-100 p-3 sm:block">
                 <Ban className="h-6 w-6 text-rose-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-rose-900">{declinedCancelledCount.toLocaleString()}</p>
-                <p className="text-[10px] font-bold text-rose-500 uppercase tracking-widest">Declined/Cancelled</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-bold text-rose-900 sm:text-2xl">{counts.declined.toLocaleString()}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-rose-500">Declined / Cancelled</p>
               </div>
             </CardContent>
           </Card>
+
+          {counts.other > 0 && (
+            <Card className="rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-slate-50 to-white" style={{ animationDelay: "0.35s" }}>
+              <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+                <div className="hidden shrink-0 rounded-xl bg-slate-100 p-3 sm:block">
+                  <HelpCircle className="h-6 w-6 text-slate-600" />
+                </div>
+                <div className="min-w-0">
+                  <p className="break-words text-xl font-bold text-slate-900 sm:text-2xl">{counts.other.toLocaleString()}</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Other</p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
           
-          <Card className="border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-purple-50 to-white" style={{ animationDelay: "0.4s" }}>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="rounded-xl bg-purple-100 p-3">
+          {/* With five cards the AFYC card takes a full row on phones instead of leaving a gap. */}
+          <Card className={cn("rounded-2xl border-none shadow-lg hover:shadow-xl transition-all duration-300 animate-fade-in-up bg-gradient-to-br from-purple-50 to-white", counts.other === 0 && "col-span-2 2xl:col-span-1")} style={{ animationDelay: "0.4s" }}>
+            <CardContent className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+              <div className="hidden shrink-0 rounded-xl bg-purple-100 p-3 sm:block">
                 <TrendingUp className="h-6 w-6 text-purple-600" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-purple-900">{formatAFYC(totalPremiumSum)}</p>
-                <p className="text-[10px] font-bold text-purple-500 uppercase tracking-widest">Total AFYC*</p>
-                <p className="text-[6px] text-purple-400 mt-0.5">*Approved + Pending + Postponed</p>
+              <div className="min-w-0">
+                <p className="whitespace-nowrap text-lg font-bold tabular-nums text-purple-900 sm:text-2xl">{formatAFYC(totalPremiumSum)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-purple-500">Total AFYC*</p>
+                <p className="mt-0.5 text-[10px] text-purple-400">*Approved + Pending + Postponed</p>
               </div>
             </CardContent>
           </Card>
         </div>
 
         {/* Search and Filter Bar */}
-        <div className="flex flex-wrap items-center gap-3 p-4 bg-gradient-to-r from-slate-50 to-white rounded-xl border animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border bg-gradient-to-r from-slate-50 to-white p-4 animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="gap-2">
+              <Button variant="outline" className="w-full gap-2 sm:w-auto">
                 <Calendar className="h-4 w-4" />
                 Date Range
                 <ChevronDown className="h-4 w-4" />
@@ -922,13 +701,13 @@ export default function Cases() {
 
           <Popover open={fromCalendarOpen} onOpenChange={setFromCalendarOpen}>
             <PopoverTrigger asChild>
-              <div className="relative">
+              <div className="relative w-[calc(50%-0.375rem)] sm:w-auto">
                 <Input
                   placeholder="From"
                   value={dateInputs.from}
                   onChange={(e) => handleDateInputChange('from', e.target.value)}
                   onBlur={() => handleDateInputBlur('from')}
-                  className="w-32 pr-8"
+                  className="w-full pr-8 sm:w-32"
                 />
                 <Calendar className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               </div>
@@ -945,13 +724,13 @@ export default function Cases() {
 
           <Popover open={toCalendarOpen} onOpenChange={setToCalendarOpen}>
             <PopoverTrigger asChild>
-              <div className="relative">
+              <div className="relative w-[calc(50%-0.375rem)] sm:w-auto">
                 <Input
                   placeholder="To"
                   value={dateInputs.to}
                   onChange={(e) => handleDateInputChange('to', e.target.value)}
                   onBlur={() => handleDateInputBlur('to')}
-                  className="w-32 pr-8"
+                  className="w-full pr-8 sm:w-32"
                 />
                 <Calendar className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               </div>
@@ -970,25 +749,26 @@ export default function Cases() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setFilters(prev => ({ ...prev, dateRange: { from: null, to: null } }))}
-              className="h-8 w-8"
+              onClick={() => updateFilters({ dateRange: { from: null, to: null }, datePreset: "any" })}
+              className="h-10 w-10"
+              aria-label="Clear dates"
             >
               <X className="h-4 w-4" />
             </Button>
           )}
 
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full sm:w-auto sm:min-w-[200px] sm:flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input 
               placeholder="Search by Policy, Client, or Agent ID..." 
               className="pl-10"
               value={filters.search}
-              onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
+              onChange={(e) => updateFilters({ search: e.target.value })}
             />
           </div>
 
-          <Select value={filters.status} onValueChange={(value) => setFilters(prev => ({ ...prev, status: value }))}>
-            <SelectTrigger className="w-36">
+          <Select value={filters.status} onValueChange={(value) => updateFilters({ status: value })}>
+            <SelectTrigger className="w-[calc(50%-0.375rem)] sm:w-36" aria-label="Status">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -998,11 +778,12 @@ export default function Cases() {
               <SelectItem value="postponed">Postponed</SelectItem>
               <SelectItem value="declined">Declined</SelectItem>
               <SelectItem value="cancelled">Cancelled</SelectItem>
+              <SelectItem value="other">Other</SelectItem>
             </SelectContent>
           </Select>
 
-          <Select value={filters.paymentFrequency} onValueChange={(value) => setFilters(prev => ({ ...prev, paymentFrequency: value }))}>
-            <SelectTrigger className="w-36">
+          <Select value={filters.paymentFrequency} onValueChange={(value) => updateFilters({ paymentFrequency: value })}>
+            <SelectTrigger className="w-[calc(50%-0.375rem)] sm:w-36" aria-label="Payment frequency">
               <SelectValue placeholder="Payment Frequency" />
             </SelectTrigger>
             <SelectContent>
@@ -1023,17 +804,17 @@ export default function Cases() {
         </div>
 
         {/* Results Summary */}
-        <div className="flex justify-between items-center animate-fade-in-up" style={{ animationDelay: "0.6s" }}>
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 animate-fade-in-up" style={{ animationDelay: "0.6s" }}>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Badge variant="outline" className="px-3 py-1 text-sm font-bold">
               <FileText className="h-3 w-3 mr-1" />
-              {displayCases.length} of {filteredForStats.length} cases
+              {displayCases.length} of {filteredCases.length} cases
             </Badge>
             <Badge variant="outline" className="px-3 py-1 text-sm font-bold bg-emerald-50 text-emerald-700 border-emerald-200">
               <TrendingUp className="h-3 w-3 mr-1" />
               {formatAFYC(totalPremiumSum)}
             </Badge>
-            <Badge variant="outline" className="px-3 py-1 text-[8px] font-bold bg-purple-50 text-purple-600 border-purple-200">
+            <Badge variant="outline" className="border-purple-200 bg-purple-50 px-3 py-1 text-[10px] font-bold text-purple-600">
               *AFYC includes Approved + Pending + Postponed only
             </Badge>
           </div>
@@ -1046,7 +827,7 @@ export default function Cases() {
         </div>
 
         {/* Cases Table */}
-        <Card className="border-none shadow-xl overflow-hidden animate-fade-in-up" style={{ animationDelay: "0.7s" }}>
+        <Card className="overflow-hidden rounded-2xl border-none shadow-xl animate-fade-in-up" style={{ animationDelay: "0.7s" }}>
           <CardContent className="p-0">
             {loading ? (
               <div className="py-20 text-center">
@@ -1070,7 +851,7 @@ export default function Cases() {
             ) : (
               <>
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="min-w-[620px] md:min-w-[860px]">
                     <TableHeader>
                       <TableRow className="bg-gradient-to-r from-slate-50 to-white">
                         <TableHead className="font-bold">Submission Date</TableHead>
@@ -1079,19 +860,19 @@ export default function Cases() {
                         <TableHead className="font-bold">Agent Name</TableHead>
                         <TableHead className="font-bold">Product</TableHead>
                         <TableHead className="text-right font-bold">AFYC</TableHead>
-                        <TableHead className="font-bold">Payment Frequency</TableHead>
+                        <TableHead className="hidden font-bold md:table-cell">Frequency</TableHead>
                         <TableHead className="font-bold">Status</TableHead>
-                        <TableHead className="font-bold">Enforce Date</TableHead>
+                        <TableHead className="hidden font-bold md:table-cell">Enforce Date</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {displayCases.map((item, index) => (
                         <TableRow 
                           key={item.id} 
-                          className="hover:bg-slate-50/50 transition-colors group animate-slide-in-right"
-                          style={{ animationDelay: `${index * 20}ms` }}
+                          className="group transition-colors hover:bg-slate-50/50 animate-fade-in"
+                          style={{ animationDelay: `${Math.min(index, 10) * 20}ms` }}
                         >
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {formatDisplayDate(item.submission_date_timestamp)}
                           </TableCell>
                           <TableCell className="font-mono text-xs font-bold">
@@ -1100,18 +881,18 @@ export default function Cases() {
                           {isAdmin && (
                             <TableCell className="text-xs">
                               <span className="bg-primary/10 text-primary px-2 py-0.5 rounded font-bold uppercase">
-                                {item.agent_id}
+                                {creditedAgent(item)}
                               </span>
                             </TableCell>
                           )}
-                          <TableCell className="font-medium">{item.client_name}</TableCell>
+                          <TableCell className="min-w-[140px] font-medium">{item.client_name || "-"}</TableCell>
                           <TableCell className="text-muted-foreground text-xs">
                             {item.product_type || "N/A"}
                           </TableCell>
-                          <TableCell className="text-right font-bold">
+                          <TableCell className="whitespace-nowrap text-right font-bold">
                             {formatAFYC(item.premium)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="hidden md:table-cell">
                             {item.payment_frequency ? (
                               <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
                                 <CreditCard className="h-3 w-3 mr-1" />
@@ -1124,7 +905,7 @@ export default function Cases() {
                           <TableCell>
                             <StatusBadge status={item.status} />
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
                             {formatDisplayDate(item.enforce_date)}
                           </TableCell>
                         </TableRow>

@@ -1,659 +1,308 @@
 # python_engine/api.py
-from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
+"""SuperAchiever data-processing API (FastAPI).
+
+Run locally:  uvicorn api:app --reload --port 8000   (from the python_engine folder)
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Dict, Optional
+
+import aiofiles
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi import Request
-import uvicorn
-import os
-import shutil
-import aiofiles
-from datetime import datetime
-import json
-from pathlib import Path
-import asyncio
-import gc
-import pandas as pd
 
-# Import your existing scripts
-from excel_bot import process_report_316, process_report_316_large_file
+from auth import auth_disabled, require_admin
+from database import count_rows, fetch_all, require_client
+from excel_bot import ImportFailed, process_report_316
+from history_store import HistoryStore
 from import_master import import_agent_master
-from database import supabase
+from status_rules import is_afyc_eligible
 
-app = FastAPI(title="SuperAchiever Data Processing API")
 
-# Configure CORS
+logger = logging.getLogger("api")
+
+BASE_DIR = Path(__file__).parent
+UPLOAD_DIR = BASE_DIR / "uploads"
+LOGS_DIR = BASE_DIR / "logs"
+UPLOAD_DIR.mkdir(exist_ok=True)
+LOGS_DIR.mkdir(exist_ok=True)
+
+MAX_FILE_SIZE = int(os.getenv("MAX_UPLOAD_MB", "100")) * 1024 * 1024
+ALLOWED_EXTENSIONS = (".xlsx", ".xlsb", ".xls")
+
+history = HistoryStore()
+# One import at a time: keeps memory within small free-tier servers and avoids two
+# imports writing the same rows concurrently.
+_import_lock = threading.Lock()
+_current_job: Optional[str] = None  # id of the import running in this process
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    history.mark_interrupted()
+    yield
+
+
+# The interactive API docs list every route; only offer them when asked (local dev).
+_docs = os.getenv("ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes")
+app = FastAPI(title="SuperAchiever Data Processing API", lifespan=lifespan,
+              docs_url="/docs" if _docs else None, redoc_url=None,
+              openapi_url="/openapi.json" if _docs else None)
+
+if auth_disabled():
+    logger.warning("AUTH_DISABLED is on: the upload API accepts anyone. Never use this in production.")
+
+_PUBLIC_PATHS = {"/", "/api/health"}
+
+
+@app.middleware("http")
+async def admin_gate(request: Request, call_next):
+    """Refuse non-admins before an upload body is read (the route dependency alone runs
+    only after FastAPI has parsed the whole multipart form), and refuse oversized bodies
+    up front. CORS is added after this, so it wraps these responses too."""
+    path = request.url.path
+    if request.method != "OPTIONS" and path.startswith("/api") and path not in _PUBLIC_PATHS:
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_FILE_SIZE + 1024 * 1024:
+            return JSONResponse(status_code=413, content={
+                "detail": f"File too large. Maximum size is {MAX_FILE_SIZE // (1024 * 1024)}MB"})
+        try:
+            await run_in_threadpool(require_admin, request.headers.get("authorization"))
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return await call_next(request)
+
+
+# Every route except "/" and "/api/health" needs an admin's Supabase login token.
+ADMIN = Depends(require_admin)
+
+# Websites allowed to call this API. Set ALLOWED_ORIGINS to the deployed site's address
+# (comma-separated). The default covers only the local dev server.
+_origins = [o.strip().rstrip("/") for o in os.getenv(
+    "ALLOWED_ORIGINS", "http://localhost:8080,http://127.0.0.1:8080").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
+    allow_origins=_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-# Create necessary directories
-UPLOAD_DIR = Path("uploads")
-DAILY_SUBMISSIONS_DIR = Path("../data/daily_submissions")
-UPLOAD_DIR.mkdir(exist_ok=True)
-DAILY_SUBMISSIONS_DIR.mkdir(parents=True, exist_ok=True)
 
-# History file to track uploads
-HISTORY_FILE = UPLOAD_DIR / "history.json"
+# --- helpers ---------------------------------------------------------------
 
-# Processing status tracking
-processing_status = {}
+def safe_display_name(name: str) -> str:
+    """File name for display/history only: no folders, no control characters."""
+    base = os.path.basename((name or "").replace("\\", "/"))
+    return re.sub(r"[\x00-\x1f]", "", base)[:200] or "upload"
 
-# Maximum file size (100MB)
-MAX_FILE_SIZE = 100 * 1024 * 1024  # 100MB in bytes
 
-# --- Helper Functions ---
+def check_extension(name: str) -> str:
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Invalid file type. Please upload a .xlsx, .xlsb or .xls file")
+    return ext
 
-def load_history():
-    """Load upload history from JSON file"""
-    if HISTORY_FILE.exists():
-        with open(HISTORY_FILE, 'r') as f:
-            return json.load(f)
-    return []
 
-def save_history(history):
-    """Save upload history to JSON file"""
-    with open(HISTORY_FILE, 'w') as f:
-        json.dump(history[-50:], f)
-
-def add_to_history(entry):
-    """Add an entry to upload history"""
-    history = load_history()
-    history.insert(0, entry)
-    save_history(history)
-
-def format_file_size(size_bytes):
-    """Format file size in human readable format"""
-    for unit in ['B', 'KB', 'MB', 'GB']:
-        if size_bytes < 1024.0:
-            return f"{size_bytes:.2f} {unit}"
-        size_bytes /= 1024.0
-    return f"{size_bytes:.2f} TB"
-
-def parse_entry_month(value, submission_date=None):
-    """
-    Parse Entry Month from Excel to get first day of the month
-    Handles month abbreviations: Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
-    Returns date in YYYY-MM-DD format (first day of the month)
-    """
-    if not value or pd.isna(value):
-        return None
-    
-    # Month abbreviation mapping
-    month_map = {
-        'JAN': 1, 'JANUARY': 1,
-        'FEB': 2, 'FEBRUARY': 2,
-        'MAR': 3, 'MARCH': 3,
-        'APR': 4, 'APRIL': 4,
-        'MAY': 5,
-        'JUN': 6, 'JUNE': 6,
-        'JUL': 7, 'JULY': 7,
-        'AUG': 8, 'AUGUST': 8,
-        'SEP': 9, 'SEPTEMBER': 9,
-        'OCT': 10, 'OCTOBER': 10,
-        'NOV': 11, 'NOVEMBER': 11,
-        'DEC': 12, 'DECEMBER': 12,
-    }
-    
+async def save_upload(file: UploadFile) -> tuple[Path, float, str]:
+    """Save to a random server-side name (never the user's file name). Returns (path, size_mb, display_name)."""
+    display = safe_display_name(file.filename or "")
+    ext = check_extension(display)
+    path = UPLOAD_DIR / f"{uuid.uuid4().hex}{ext}"
+    total = 0
     try:
-        # If it's already a datetime object
-        if isinstance(value, (datetime, pd.Timestamp)):
-            return value.replace(day=1).date().isoformat()
-        
-        # Convert to string and clean
-        value_str = str(value).strip().upper()
-        
-        # Check if it's a month abbreviation or full month name
-        if value_str in month_map:
-            month_num = month_map[value_str]
-            
-            # Try to get year from submission_date if available
-            year = None
-            if submission_date and not pd.isna(submission_date):
-                if isinstance(submission_date, (datetime, pd.Timestamp)):
-                    year = submission_date.year
-                else:
-                    try:
-                        sub_date = pd.to_datetime(submission_date)
-                        year = sub_date.year
-                    except:
-                        pass
-            
-            # Fallback to current year
-            if not year:
-                year = datetime.now().year
-            
-            entry_month_date = datetime(year, month_num, 1)
-            return entry_month_date.date().isoformat()
-        
-        # Try YYYY-MM-DD format
-        if len(value_str) == 10 and value_str.count('-') == 2:
-            parsed = datetime.strptime(value_str, '%Y-%m-%d')
-            return parsed.replace(day=1).date().isoformat()
-        
-        # Try YYYY-MM format
-        if len(value_str) == 7 and value_str.count('-') == 1:
-            parsed = datetime.strptime(value_str, '%Y-%m')
-            return parsed.replace(day=1).date().isoformat()
-        
-        # Try MM/DD/YYYY or MM/YYYY
-        if '/' in value_str:
-            parts = value_str.split('/')
-            if len(parts) == 3:  # MM/DD/YYYY
-                parsed = datetime.strptime(value_str, '%m/%d/%Y')
-                return parsed.replace(day=1).date().isoformat()
-            elif len(parts) == 2:  # MM/YYYY
-                parsed = datetime.strptime(value_str, '%m/%Y')
-                return parsed.replace(day=1).date().isoformat()
-        
-        # Try Month YYYY (e.g., "Jan 2024" or "January 2024")
-        try:
-            parsed = datetime.strptime(value_str, '%b %Y')
-            return parsed.replace(day=1).date().isoformat()
-        except:
-            pass
-        
-        try:
-            parsed = datetime.strptime(value_str, '%B %Y')
-            return parsed.replace(day=1).date().isoformat()
-        except:
-            pass
-        
-        # Try YYYYMMDD format
-        if value_str.isdigit() and len(value_str) == 8:
-            parsed = datetime.strptime(value_str, '%Y%m%d')
-            return parsed.replace(day=1).date().isoformat()
-        
-        # Try YYYYMM format
-        if value_str.isdigit() and len(value_str) == 6:
-            parsed = datetime.strptime(value_str, '%Y%m')
-            return parsed.replace(day=1).date().isoformat()
-        
-        # If it's a numeric value (Excel serial date)
-        if isinstance(value, (int, float)):
-            from datetime import timedelta
-            excel_base = datetime(1899, 12, 30)
-            parsed = excel_base + timedelta(days=value)
-            return parsed.replace(day=1).date().isoformat()
-        
-    except Exception as e:
-        print(f"⚠️ Error parsing Entry Month '{value}': {e}")
-    
-    return None
+        async with aiofiles.open(path, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > MAX_FILE_SIZE:
+                    raise HTTPException(status_code=413,
+                                        detail=f"File too large. Maximum size is {MAX_FILE_SIZE // (1024 * 1024)}MB")
+                await out.write(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    if total == 0:
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+    return path, total / (1024 * 1024), display
 
-# --- OPTIONS Handlers ---
-@app.options("/api/health")
-@app.options("/api/stats")
-@app.options("/api/process-report-316")
-@app.options("/api/import-agent-master")
-@app.options("/api/history")
-@app.options("/api/download-latest/{filename}")
-@app.options("/api/processing-status/{job_id}")
-@app.options("/api/recent-cases")
-@app.options("/api/total-production")
-async def options_handler(request: Request):
-    """Handle OPTIONS requests for CORS preflight"""
-    return JSONResponse(
-        content={"message": "OK"},
-        headers={
-            "Access-Control-Allow-Origin": request.headers.get("origin", "*"),
-            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept, Origin, X-Requested-With",
-            "Access-Control-Allow-Credentials": "true",
-            "Access-Control-Max-Age": "600",
-        }
-    )
 
-# --- API Endpoints ---
+def new_job_id(kind: str) -> str:
+    return f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{kind}_{uuid.uuid4().hex[:6]}"
+
+
+def run_job(job_id: str, path: Path, worker: Callable[..., Dict]) -> None:
+    """Background job wrapper: progress + real success/failure into history, always clean up."""
+    global _current_job
+    try:
+        try:
+            def progress(pct: int, stage: str) -> None:
+                history.progress(job_id, pct, stage)
+
+            result = worker(str(path), progress=progress)
+            if not isinstance(result, dict):
+                raise ImportFailed("The import finished without a result.")
+            history.finish(job_id, result.get("records", 0), result)
+        except ImportFailed as exc:
+            history.fail(job_id, str(exc))
+        except BaseException as exc:  # unexpected (also SystemExit etc.): never leave the job "processing"
+            logger.exception("Job %s crashed", job_id)
+            history.fail(job_id, f"Unexpected error: {exc}")
+            if not isinstance(exc, Exception):
+                raise
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:  # e.g. Windows file still locked; never keep the import lock because of it
+                logger.warning("Could not delete upload %s: %s", path.name, exc)
+    finally:
+        _current_job = None
+        _import_lock.release()
+
+
+def start_job(background: BackgroundTasks, job_type: str, path: Path, size_mb: float, display: str,
+              worker: Callable[..., Dict]) -> Dict:
+    if not _import_lock.acquire(blocking=False):
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail="Another upload is still processing. Please wait for it to finish.")
+    global _current_job
+    try:
+        job_id = new_job_id("316" if job_type == "report_316" else "MASTER")
+        history.start(job_id, job_type, display, size_mb)
+        _current_job = job_id
+    except Exception:
+        _import_lock.release()
+        path.unlink(missing_ok=True)
+        raise
+    background.add_task(run_job, job_id, path, worker)
+    return {
+        "job_id": job_id,
+        "status": "processing",
+        "message": f"File uploaded ({size_mb:.2f}MB). Processing in background.",
+        "filename": display,
+        "file_size_mb": round(size_mb, 2),
+    }
+
+
+# --- endpoints -------------------------------------------------------------
 
 @app.get("/")
 async def root():
-    return {
-        "message": "SuperAchiever Data Processing API",
-        "status": "running",
-        "endpoints": [
-            "/api/health",
-            "/api/stats",
-            "/api/total-production",
-            "/api/process-report-316",
-            "/api/import-agent-master",
-            "/api/history",
-            "/api/download-latest/{filename}",
-            "/api/processing-status/{job_id}",
-            "/api/recent-cases"
-        ]
-    }
+    return {"message": "SuperAchiever Data Processing API", "status": "running",
+            "endpoints": ["/api/health", "/api/stats", "/api/total-production", "/api/process-report-316",
+                          "/api/import-agent-master", "/api/history", "/api/processing-status/{job_id}",
+                          "/api/download-latest/{filename}", "/api/recent-cases"]}
+
 
 @app.get("/api/health")
-async def health_check():
-    """Check if API is running and Supabase is connected"""
+def health_check():
     try:
-        result = supabase.table("profiles").select("count", count="exact").limit(1).execute()
-        return {
-            "status": "healthy",
-            "supabase": "connected",
-            "timestamp": datetime.now().isoformat()
-        }
-    except Exception as e:
-        return {
-            "status": "degraded",
-            "supabase": f"error: {str(e)}",
-            "timestamp": datetime.now().isoformat()
-        }
+        count_rows("profiles")
+        return {"status": "healthy", "supabase": "connected", "timestamp": datetime.now(timezone.utc).isoformat()}
+    except Exception as exc:
+        # Public endpoint (keep-alive pings): log the detail, don't return it.
+        logger.warning("Health check could not reach Supabase: %s", exc)
+        return {"status": "degraded", "supabase": "unreachable", "timestamp": datetime.now(timezone.utc).isoformat()}
 
-@app.get("/api/total-production")
-async def get_total_production():
-    """Get total production from ALL cases - matches dashboard exactly"""
+
+@app.get("/api/stats", dependencies=[ADMIN])
+def get_stats():
     try:
-        # First, get total count
-        count_result = supabase.table("cases").select("*", count="exact").execute()
-        total_count = count_result.count if hasattr(count_result, 'count') else 0
-        
-        # Fetch ALL cases using pagination
-        all_premiums = []
-        page = 0
-        page_size = 1000
-        has_more = True
-
-        while has_more:
-            result = supabase.table("cases") \
-                .select("premium") \
-                .range(page * page_size, (page + 1) * page_size - 1) \
-                .execute()
-            
-            if result.data and len(result.data) > 0:
-                all_premiums.extend(result.data)
-                page += 1
-                print(f"📊 API fetched page {page}: {len(result.data)} records (total so far: {len(all_premiums)})")
-            
-            if not result.data or len(result.data) < page_size:
-                has_more = False
-
-        print(f"📊 API total-production: fetched {len(all_premiums)} cases")
-        
-        total = sum(item['premium'] or 0 for item in all_premiums)
-        count = len(all_premiums)
-        
-        print(f"📊 Total production from API: {total} across {count} cases")
-        
+        latest = require_client().table("cases").select("submission_date_timestamp") \
+            .order("submission_date_timestamp", desc=True, nullsfirst=False).limit(1).execute()
         return {
-            "total": total,
-            "count": count
+            "totalAgents": count_rows("profiles"),
+            "totalCases": count_rows("cases"),
+            "lastUpdated": latest.data[0]["submission_date_timestamp"] if latest.data else None,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-    except Exception as e:
-        print(f"❌ Error getting total production: {e}")
-        return {
-            "total": 0,
-            "count": 0
-        }
+    except Exception as exc:
+        logger.error("stats failed: %s", exc)
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
 
-@app.get("/api/stats")
-async def get_stats():
-    """Get dashboard statistics"""
+
+@app.get("/api/total-production", dependencies=[ADMIN])
+def get_total_production():
+    """Total AFYC using the same rule as the website (approved + pending incl. postponed)."""
     try:
-        print("📊 Fetching dashboard stats...")
-        
-        # Get total agents from profiles
-        try:
-            agent_result = supabase.table("profiles").select("*", count="exact").execute()
-            total_agents = agent_result.count if hasattr(agent_result, 'count') else 0
-            print(f"  ✅ Agents: {total_agents}")
-        except Exception as e:
-            print(f"  ❌ Error fetching agents: {str(e)}")
-            total_agents = 0
-        
-        # Get total cases
-        try:
-            cases_result = supabase.table("cases").select("*", count="exact").execute()
-            total_cases = cases_result.count if hasattr(cases_result, 'count') else 0
-            print(f"  ✅ Cases: {total_cases}")
-        except Exception as e:
-            print(f"  ❌ Error fetching cases: {str(e)}")
-            total_cases = 0
-        
-        # Get latest case
-        last_updated = None
-        try:
-            latest_case = supabase.table("cases") \
-                .select("submission_date_timestamp") \
-                .order("submission_date_timestamp", desc=True) \
-                .limit(1) \
-                .execute()
-            
-            if latest_case.data and len(latest_case.data) > 0:
-                last_updated = latest_case.data[0]['submission_date_timestamp']
-                print(f"  ✅ Last updated (timestamp): {last_updated}")
-        except Exception as e:
-            print(f"  ⚠️ Error getting last updated: {e}")
-        
-        return {
-            "totalAgents": total_agents,
-            "totalCases": total_cases,
-            "lastUpdated": last_updated,
-            "timestamp": datetime.now().isoformat()
-        }
-        
-    except Exception as e:
-        print(f"❌ Unexpected error in /api/stats: {str(e)}")
-        return {
-            "totalAgents": 0,
-            "totalCases": 0,
-            "lastUpdated": None,
-            "timestamp": datetime.now().isoformat(),
-            "error": str(e)
-        }
+        rows = fetch_all("cases", "premium,status")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
+    eligible = [r for r in rows if is_afyc_eligible(r.get("status"))]
+    return {"total": round(sum(float(r.get("premium") or 0) for r in eligible), 2), "count": len(eligible),
+            "allCases": len(rows)}
 
-@app.post("/api/process-report-316")
-async def process_report_316_endpoint(
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...)
-):
-    """Process Report 316 Excel file with support for large files and XLSB format"""
-    # Allow .xlsx, .xls, and .xlsb files
-    if not file.filename.endswith(('.xlsx', '.xls', '.xlsb')):
-        raise HTTPException(status_code=400, detail="Invalid file type. Please upload .xlsx, .xls, or .xlsb file")
-    
-    # Check content length if available
-    if file.size and file.size > MAX_FILE_SIZE:
-        size_str = format_file_size(file.size)
-        max_size_str = format_file_size(MAX_FILE_SIZE)
-        raise HTTPException(
-            status_code=413, 
-            detail=f"File too large ({size_str}). Maximum size is {max_size_str}"
-        )
-    
-    try:
-        # Save uploaded file with progress tracking
-        file_path = UPLOAD_DIR / file.filename
-        total_size = 0
-        
-        print(f"📥 Receiving file: {file.filename}")
-        
-        # Use aiofiles for efficient async file writing
-        async with aiofiles.open(file_path, 'wb') as buffer:
-            while chunk := await file.read(1024 * 1024):  # Read 1MB chunks
-                total_size += len(chunk)
-                
-                # Check size during upload
-                if total_size > MAX_FILE_SIZE:
-                    await buffer.close()
-                    os.remove(file_path)
-                    size_str = format_file_size(total_size)
-                    max_size_str = format_file_size(MAX_FILE_SIZE)
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"File too large ({size_str}). Maximum size is {max_size_str}"
-                    )
-                
-                await buffer.write(chunk)
-        
-        file_size_mb = total_size / (1024 * 1024)
-        print(f"✅ File saved: {file.filename} ({file_size_mb:.2f}MB)")
-        
-        # Generate a unique job ID
-        job_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        
-        # Determine processing method based on file size
-        use_large_file_processor = file_size_mb > 50  # Use large file processor for files > 50MB
-        
-        # Process in background
-        background_tasks.add_task(
-            process_report_316_background,
-            job_id,
-            str(file_path),
-            file.filename,
-            file_size_mb,
-            use_large_file_processor
-        )
-        
-        return {
-            "job_id": job_id,
-            "status": "processing",
-            "message": f"File uploaded successfully ({file_size_mb:.2f}MB). Processing in background.",
-            "filename": file.filename,
-            "file_size_mb": round(file_size_mb, 2),
-            "processing_method": "chunked" if use_large_file_processor else "standard",
-            "file_type": os.path.splitext(file.filename)[1]
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"❌ Upload error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
 
-def process_report_316_background(
-    job_id: str, 
-    file_path: str, 
-    original_filename: str,
-    file_size_mb: float,
-    use_large_file_processor: bool = False
-):
-    """Background task to process Report 316 with progress tracking"""
-    try:
-        processing_status[job_id] = {
-            "status": "processing", 
-            "progress": 5, 
-            "stage": "Starting...",
-            "file_size_mb": file_size_mb
-        }
-        
-        # Update progress
-        processing_status[job_id] = {
-            "status": "processing", 
-            "progress": 20, 
-            "stage": "Reading Excel..."
-        }
-        
-        # Choose the appropriate processor
-        if use_large_file_processor:
-            print(f"📏 Using large file processor for {file_size_mb:.2f}MB file")
-            count, output_file = process_report_316_large_file(file_path, parse_entry_month)
-        else:
-            count, output_file = process_report_316(file_path, parse_entry_month)
-        
-        processing_status[job_id] = {
-            "status": "completed", 
-            "progress": 100, 
-            "stage": "Complete",
-            "records": count
-        }
-        
-        # Add to history
-        history_entry = {
-            "id": job_id,
-            "fileName": original_filename,
-            "uploadDate": datetime.now().isoformat(),
-            "status": "success",
-            "records": count,
-            "outputFile": os.path.basename(output_file) if output_file else None,
-            "type": "report_316",
-            "file_size_mb": round(file_size_mb, 2)
-        }
-        add_to_history(history_entry)
-        
-        # Clean up uploaded file after processing
-        try:
-            os.remove(file_path)
-            print(f"🧹 Cleaned up: {file_path}")
-        except:
-            pass
-        
-    except Exception as e:
-        print(f"❌ Processing error: {e}")
-        processing_status[job_id] = {
-            "status": "failed", 
-            "error": str(e), 
-            "progress": 0
-        }
-        
-        history_entry = {
-            "id": job_id,
-            "fileName": original_filename,
-            "uploadDate": datetime.now().isoformat(),
-            "status": "error",
-            "records": 0,
-            "error": str(e),
-            "type": "report_316",
-            "file_size_mb": round(file_size_mb, 2)
-        }
-        add_to_history(history_entry)
+@app.post("/api/process-report-316", dependencies=[ADMIN])
+async def process_report_316_endpoint(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    path, size_mb, display = await save_upload(file)
+    return start_job(background_tasks, "report_316", path, size_mb, display, process_report_316)
 
-@app.post("/api/import-agent-master")
-async def import_agent_master_endpoint(
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...)
-):
-    """Import Agent Master Listing"""
-    # Allow .xlsx, .xls, and .xlsb files for master import
-    if not file.filename.endswith(('.xlsx', '.xls', '.xlsb')):
-        raise HTTPException(status_code=400, detail="Invalid file type. Please upload .xlsx, .xls, or .xlsb file")
-    
-    try:
-        # Save uploaded file
-        file_path = UPLOAD_DIR / file.filename
-        total_size = 0
-        
-        async with aiofiles.open(file_path, 'wb') as buffer:
-            while chunk := await file.read(1024 * 1024):
-                total_size += len(chunk)
-                if total_size > MAX_FILE_SIZE:
-                    raise HTTPException(status_code=413, detail="File too large")
-                await buffer.write(chunk)
-        
-        file_size_mb = total_size / (1024 * 1024)
-        
-        job_id = datetime.now().strftime("%Y%m%d_%H%M%S_MASTER")
-        
-        background_tasks.add_task(
-            import_agent_master_background,
-            job_id,
-            str(file_path),
-            file.filename,
-            file_size_mb
-        )
-        
-        return {
-            "job_id": job_id,
-            "status": "processing",
-            "message": f"Master file uploaded ({file_size_mb:.2f}MB). Importing in background.",
-            "filename": file.filename
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
-def import_agent_master_background(
-    job_id: str, 
-    file_path: str, 
-    original_filename: str,
-    file_size_mb: float
-):
-    """Background task to import agent master"""
-    try:
-        processing_status[job_id] = {
-            "status": "processing", 
-            "progress": 10, 
-            "stage": "Starting import..."
-        }
-        
-        import_agent_master(file_path)
-        
-        # Get updated agent count
-        result = supabase.table("profiles").select("*", count="exact").execute()
-        agent_count = result.count if hasattr(result, 'count') else 0
-        
-        processing_status[job_id] = {
-            "status": "completed", 
-            "progress": 100, 
-            "stage": "Complete"
-        }
-        
-        history_entry = {
-            "id": job_id,
-            "fileName": original_filename,
-            "uploadDate": datetime.now().isoformat(),
-            "status": "success",
-            "records": agent_count,
-            "type": "master_import",
-            "file_size_mb": round(file_size_mb, 2)
-        }
-        add_to_history(history_entry)
-        
-        # Clean up
-        try:
-            os.remove(file_path)
-        except:
-            pass
-        
-    except Exception as e:
-        processing_status[job_id] = {"status": "failed", "error": str(e), "progress": 0}
-        
-        history_entry = {
-            "id": job_id,
-            "fileName": original_filename,
-            "uploadDate": datetime.now().isoformat(),
-            "status": "error",
-            "records": 0,
-            "error": str(e),
-            "type": "master_import"
-        }
-        add_to_history(history_entry)
+@app.post("/api/import-agent-master", dependencies=[ADMIN])
+async def import_agent_master_endpoint(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    path, size_mb, display = await save_upload(file)
+    return start_job(background_tasks, "master_import", path, size_mb, display, import_agent_master)
 
-@app.get("/api/processing-status/{job_id}")
-async def get_processing_status(job_id: str):
-    """Get the status of a processing job"""
-    status = processing_status.get(job_id, {"status": "not_found"})
-    return status
 
-@app.get("/api/history")
-async def get_history(limit: int = 20):
-    """Get upload history"""
-    history = load_history()
-    return history[:limit]
+@app.get("/api/processing-status/{job_id}", dependencies=[ADMIN])
+def get_processing_status(job_id: str):
+    running_before = _current_job  # read BEFORE the history row, so a job finishing meanwhile isn't "orphaned"
+    entry = history.get(job_id)
+    if not entry:
+        return {"status": "not_found"}
+    if entry["status"] == "processing" and job_id != running_before:
+        entry = history.get(job_id) or entry  # it may have just finished: read once more
+    status = {"processing": "processing", "success": "completed", "error": "failed"}.get(entry["status"], entry["status"])
+    error = entry.get("error")
+    if status == "processing" and job_id != running_before and job_id != _current_job:
+        # Not running in this process and never marked finished (server restart, lost write).
+        # NOTE: assumes one backend process (uvicorn with a single worker).
+        status, error = "failed", error or "The import stopped unexpectedly. Check the data, then upload again."
+    return {"status": status, "progress": entry.get("progress", 0), "stage": entry.get("stage"),
+            "records": entry.get("records", 0), "error": error, "details": entry.get("details") or {}}
 
-@app.get("/api/download-latest/{filename}")
-async def download_latest(filename: str):
-    """Download a generated file"""
-    file_path = DAILY_SUBMISSIONS_DIR / filename
-    if not file_path.exists():
-        file_path = UPLOAD_DIR / filename
-    
-    if file_path.exists():
-        return FileResponse(
-            path=file_path,
-            filename=filename,
-            media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-    else:
+
+@app.get("/api/history", dependencies=[ADMIN])
+def get_history(limit: int = 20, status: Optional[str] = None, type: Optional[str] = None):
+    """Upload history, newest first. e.g. ?status=success&type=report_316 for the last good case upload."""
+    return history.list(limit, status=status, type=type)
+
+
+@app.get("/api/download-latest/{filename}", dependencies=[ADMIN])
+def download_latest(filename: str):
+    """Download a generated report (e.g. the missing-agent-codes list). Only files in logs/."""
+    name = os.path.basename(filename)
+    if name != filename or not re.fullmatch(r"[A-Za-z0-9_.\-]+\.txt", name):
+        raise HTTPException(status_code=400, detail="Invalid file name")
+    path = LOGS_DIR / name
+    if not path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(path=path, filename=name, media_type="text/plain")
 
-@app.get("/api/recent-cases")
-async def get_recent_cases(limit: int = 10):
-    """Get most recently added cases"""
+
+@app.get("/api/recent-cases", dependencies=[ADMIN])
+def get_recent_cases(limit: int = 10):
+    limit = max(1, min(limit, 100))
     try:
-        result = supabase.table("cases") \
-            .select("*") \
-            .order("submission_date_timestamp", desc=True) \
-            .limit(limit) \
-            .execute()
-        
-        return {
-            "cases": result.data,
-            "count": len(result.data)
-        }
-    except Exception as e:
-        print(f"❌ Error in recent-cases: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        result = require_client().table("cases").select("*") \
+            .order("submission_date_timestamp", desc=True, nullsfirst=False).limit(limit).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
+    return {"cases": result.data, "count": len(result.data)}
+
 
 if __name__ == "__main__":
-    uvicorn.run(
-        "api:app",
-        host="0.0.0.0",
-        port=8000,
-        reload=True
-    )
+    import uvicorn
+
+    uvicorn.run("api:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")), reload=False)

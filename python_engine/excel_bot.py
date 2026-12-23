@@ -1,515 +1,266 @@
 # python_engine/excel_bot.py
-import pandas as pd
-import os
-from datetime import datetime
-from database import sync_to_supabase_optimized
-import gc
+"""Report 316 import: stream the Excel file, map columns, and upsert cases.
+
+Returns a detailed result (rows scanned, saved, skipped and why, unknown agent codes,
+column mapping) so the admin can see exactly what happened. Raises ImportFailed
+when the file cannot be imported at all, so the job is reported as failed.
+"""
+from __future__ import annotations
+
 import logging
-from pathlib import Path
-import re
+import os
+from collections import Counter
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional
 
-# Set up logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    datefmt='%H:%M:%S'
-)
+from database import BatchWriter, TransferResolver, fetch_all, now_iso, require_client
+from excel_reader import open_table, row_dict
+from normalize import (date_to_db, is_blank, norm_code, norm_header, norm_text, parse_date, parse_entry_month,
+                       parse_frequency, parse_number)
+
 logger = logging.getLogger(__name__)
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s", datefmt="%H:%M:%S")
 
-def parse_ddmmyyyy(date_value):
-    """
-    Parse dates from various formats including DD/MM/YYYY, DD-MM-YYYY, and Excel serial numbers
-    """
-    if pd.isna(date_value) or date_value is None or date_value == '':
+
+class ImportFailed(Exception):
+    """The file could not be imported (wrong format, missing columns, ...)."""
+
+
+# Target -> accepted header names, MOST SPECIFIC FIRST (compared after norm_header:
+# upper-case, '_' '.' etc. -> space). An earlier alias beats a later one wherever the
+# columns sit in the sheet, e.g. "AGENT CODE" wins over a column just called "AGENT".
+EXACT_ALIASES: Dict[str, List[str]] = {
+    "PROPOSALNO": ["PROPOSALNO", "PROPOSAL NO", "PROPOSAL NUMBER", "NO PROPOSAL", "PROPOSAL",
+                   "POLICY NO", "POLICY NUMBER", "POLICYNO", "POLICY"],
+    "AGENT_CODE": ["AGENT CODE", "AGENTCODE", "AGENT ID", "AGENT NO", "AGENT"],
+    "AGENT_NAME": ["AGENT NAME"],
+    # AFYC is preferred; a plain premium column is only used when there is no AFYC column.
+    "AFYC": ["AFYC", "ANNUALISED FIRST YEAR COMMISSION", "ANNUALIZED FIRST YEAR COMMISSION",
+             "PREMIUM", "ANNUAL PREMIUM", "MODAL PREMIUM"],
+    "PROPOSAL_STATUS": ["PROPOSAL STATUS", "POLICY STATUS", "POLY STATUS", "STATUS"],
+    "ENTRY_DATE": ["ENTRY DATE", "SUBMISSION DATE", "PROPOSAL RECEIVED DATE", "RECEIVED DATE"],
+    "RISK_COMMENCEMENT_DATE": ["RISK COMMENCEMENT DATE", "COMMENCEMENT DATE", "ENFORCE DATE", "INFORCE DATE",
+                               "IN FORCE DATE", "EFFECTIVE DATE", "ISSUE DATE"],
+    "PRODUCT_NAME": ["PRODUCT NAME", "PRODUCT"],
+    "PAYMENT_FREQUENCY": ["PAYMENT FREQUENCY", "FREQUENCY", "PAY FREQ", "PAYMENT TERM", "PREMIUM FREQUENCY",
+                          "PAYMENT MODE", "FREQ"],
+    "ENTRY_MONTH": ["ENTRY MONTH", "ENTRY MONTHLY", "MONTH"],
+}
+
+# Fallback "header contains ..." rules, with words that must NOT appear (avoids e.g.
+# AGENT_CODE grabbing "AGENT NAME", or STATUS grabbing "AGENT STATUS").
+CONTAINS_RULES: Dict[str, tuple] = {
+    "PROPOSALNO": (["PROPOSAL NO", "PROPOSALNO", "POLICY NO"], ["DATE", "STATUS"]),
+    "AGENT_CODE": (["AGENT CODE", "AGENTCODE", "AGENT ID"], ["NAME", "LEADER", "INTRODUCER"]),
+    "AGENT_NAME": (["AGENT NAME"], ["LEADER", "INTRODUCER"]),
+    "AFYC": (["AFYC"], []),
+    "PROPOSAL_STATUS": (["PROPOSAL STATUS", "POLICY STATUS", "STATUS"], ["AGENT", "DATE", "LEADER"]),
+    "ENTRY_DATE": (["ENTRY DATE", "SUBMISSION DATE", "RECEIVED DATE"], []),
+    "RISK_COMMENCEMENT_DATE": (["COMMENCEMENT DATE", "ENFORCE DATE", "INFORCE DATE", "EFFECTIVE DATE"], []),
+    "PRODUCT_NAME": (["PRODUCT NAME"], []),
+    "PAYMENT_FREQUENCY": (["FREQUENCY", "FREQ", "PAYMENT MODE"], []),
+    "ENTRY_MONTH": (["ENTRY MONTH"], []),
+}
+
+REQUIRED = ("PROPOSALNO", "AGENT_CODE")
+
+
+def map_columns(headers: List[str]) -> Dict[str, str]:
+    """Map target fields to actual header text. Exact matches win; each column is used once."""
+    normalized = {h: norm_header(h) for h in headers if h}
+    mapping: Dict[str, str] = {}
+    used = set()
+    for target, aliases in EXACT_ALIASES.items():
+        for alias in aliases:  # priority order
+            wanted = norm_header(alias).replace(" ", "")
+            match = next((h for h, key in normalized.items()
+                          if h not in used and key.replace(" ", "") == wanted), None)
+            if match:
+                mapping[target] = match
+                used.add(match)
+                break
+    for target, (needles, forbidden) in CONTAINS_RULES.items():
+        if target in mapping:
+            continue
+        for header, key in normalized.items():
+            if header in used or any(f in key for f in forbidden):
+                continue
+            if any(n in key for n in needles):
+                mapping[target] = header
+                used.add(header)
+                break
+    return mapping
+
+
+def header_score(headers: List[str]) -> int:
+    mapping = map_columns(headers)
+    if not all(r in mapping for r in REQUIRED):
+        return 0
+    return len(mapping)
+
+
+def load_profile_codes(client=None) -> Dict[str, str]:
+    """UPPER(agent_code) -> agent_code as stored in profiles."""
+    rows = fetch_all("profiles", "agent_code", order="agent_code", client=client)
+    codes: Dict[str, str] = {}
+    for r in rows:
+        code = (r.get("agent_code") or "").strip()
+        if code:
+            codes[code.upper()] = code
+    return codes
+
+
+def _write_missing_codes_log(counter: Counter) -> Optional[str]:
+    if not counter:
         return None
-    
-    try:
-        # If it's already a datetime object
-        if isinstance(date_value, (datetime, pd.Timestamp)):
-            return date_value.isoformat()
-        
-        # Convert to string and clean
-        date_str = str(date_value).strip()
-        
-        # Try parsing with pandas (handles many formats)
-        try:
-            parsed_date = pd.to_datetime(date_str, dayfirst=True)
-            if 2000 <= parsed_date.year <= 2100:
-                return parsed_date.isoformat()
-        except:
-            pass
-        
-        # Try Excel serial number (days since 1899-12-30)
-        if date_str.replace('.', '').isdigit():
-            try:
-                from datetime import timedelta
-                excel_epoch = datetime(1899, 12, 30)
-                days = float(date_str)
-                parsed_date = excel_epoch + timedelta(days=days)
-                if 2000 <= parsed_date.year <= 2100:
-                    return parsed_date.isoformat()
-            except:
-                pass
-        
-        # Try DD/MM/YYYY format
-        if '/' in date_str:
-            parts = date_str.split('/')
-            if len(parts) == 3:
-                try:
-                    day = int(parts[0])
-                    month = int(parts[1])
-                    year = int(parts[2])
-                    if 2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-                        parsed_date = datetime(year, month, day)
-                        return parsed_date.isoformat()
-                except:
-                    pass
-        
-        # Try DD-MM-YYYY format
-        if '-' in date_str:
-            parts = date_str.split('-')
-            if len(parts) == 3:
-                try:
-                    day = int(parts[0])
-                    month = int(parts[1])
-                    year = int(parts[2])
-                    if 2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-                        parsed_date = datetime(year, month, day)
-                        return parsed_date.isoformat()
-                except:
-                    pass
-        
-        # Try DDMMYYYY format (8 digits)
-        if len(date_str) == 8 and date_str.isdigit():
-            try:
-                day = int(date_str[0:2])
-                month = int(date_str[2:4])
-                year = int(date_str[4:8])
-                if 2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-                    parsed_date = datetime(year, month, day)
-                    return parsed_date.isoformat()
-            except:
-                pass
-        
-        # Try YYYY-MM-DD format
-        if '-' in date_str and len(date_str) == 10:
-            parts = date_str.split('-')
-            if len(parts) == 3:
-                try:
-                    year = int(parts[0])
-                    month = int(parts[1])
-                    day = int(parts[2])
-                    if 2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-                        parsed_date = datetime(year, month, day)
-                        return parsed_date.isoformat()
-                except:
-                    pass
-        
-        logger.warning(f"    ⚠️ Could not parse date: '{date_str}'")
-        return None
-        
-    except Exception as e:
-        logger.warning(f"    ⚠️ Date parsing error: {e}")
-        return None
+    logs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+    os.makedirs(logs_dir, exist_ok=True)
+    path = os.path.join(logs_dir, f"missing_agent_codes_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"Agent codes in the report that are not in the master listing ({len(counter)} codes)\n")
+        f.write(f"Generated: {datetime.now().isoformat()}\n" + "=" * 50 + "\n")
+        for code, rows in counter.most_common():
+            f.write(f"{code}\t{rows} rows\n")
+    return path
 
-def get_original_status(status_value):
-    """
-    Get the ORIGINAL status value from Excel without any simplification.
-    This function preserves the exact text from the Excel file.
-    Only converts NaN to 'pending' as a fallback.
-    """
-    if pd.isna(status_value):
-        return 'pending'
-    
-    status_str = str(status_value).strip()
-    
-    # If it's empty string, return pending
-    if status_str == '':
-        return 'pending'
-    
-    # Return the ORIGINAL status as-is (preserve exact text)
-    return status_str
 
-def parse_payment_frequency(freq_value):
-    """
-    Parse and standardize payment frequency values
-    Handles both text values and numeric codes
-    """
-    if pd.isna(freq_value):
-        return None
-    
-    # Handle numeric values (0, 1, 2, etc.)
-    if isinstance(freq_value, (int, float)):
-        # Map numeric codes to text values
-        freq_map = {
-            0: 'Monthly',
-            1: 'Quarterly', 
-            2: 'Yearly',
-            3: 'Monthly',
-            4: 'Quarterly',
-            5: 'Yearly',
-            12: 'Monthly',
-        }
-        
-        if freq_value in freq_map:
-            return freq_map[freq_value]
-        
-        # Try to infer from value
-        if freq_value == 0:
-            return 'Monthly'
-        elif freq_value == 1:
-            return 'Quarterly'
-        elif freq_value == 2:
-            return 'Yearly'
-        else:
-            return str(freq_value)
-    
-    # Handle string values
-    freq_str = str(freq_value).strip().upper()
-    
-    if 'MONTH' in freq_str:
-        return 'Monthly'
-    elif 'QUARTER' in freq_str:
-        return 'Quarterly'
-    elif 'YEAR' in freq_str or 'ANNUAL' in freq_str:
-        return 'Yearly'
-    elif freq_str in ['0', '12']:
-        return 'Monthly'
-    elif freq_str in ['1', '4']:
-        return 'Quarterly'
-    elif freq_str in ['2', '1']:
-        return 'Yearly'
-    else:
-        return freq_str
-
-def map_report316_columns(df):
-    """
-    Map columns specifically for Report 316 format
-    This function looks for the exact column names in your Report 316
-    """
-    column_mapping = {}
-    
-    # Log all columns found for debugging
-    logger.info(f"📋 Available columns in file: {list(df.columns)}")
-    
-    # Define expected column names (case insensitive)
-    expected_columns = {
-        'PROPOSALNO': ['PROPOSALNO', 'PROPOSAL NO', 'PROPOSAL_NUMBER', 'PROPOSAL NO.', 'NO. PROPOSAL'],
-        'AGENT_CODE': ['AGENT_CODE', 'AGENT CODE', 'AGENTCODE', 'AGENT ID', 'AGENT_ID', 'AGENT'],
-        'AGENT_NAME': ['AGENT_NAME', 'AGENT NAME'],
-        'AFYC': ['AFYC'],
-        'PROPOSAL_STATUS': ['PROPOSAL_STATUS', 'PROPOSAL STATUS', 'STATUS', 'POLICY STATUS', 'POLY_STATUS'],
-        'ENTRY_DATE': ['ENTRY_DATE', 'ENTRY DATE', 'SUBMISSION DATE', 'PROPOSAL RECEIVED DATE', 'RECEIVED DATE'],
-        'RISK_COMMENCEMENT_DATE': ['RISK_COMMENCEMENT_DATE', 'RISK COMMENCEMENT DATE', 'COMMENCEMENT DATE', 'ENFORCE DATE', 'EFFECTIVE DATE'],
-        'PRODUCT_NAME': ['PRODUCT_NAME', 'PRODUCT NAME'],
-        'PAYMENT_FREQUENCY': [
-            'PAYMENT_FREQUENCY', 'PAYMENT FREQUENCY', 'FREQUENCY', 'PAYMENT', 'PAY FREQ', 
-            'PAYMENT TERM', 'PREMIUM FREQUENCY', 'PAYMENT_MODE', 'PAYMENT MODE', 'FREQ'
-        ],
-        'ENTRY_MONTH': ['ENTRY_MONTH', 'ENTRY MONTH', 'MONTH', 'ENTRY MONTHLY', 'Entry Month']
-    }
-    
-    # Try to map each column
-    for col in df.columns:
-        col_clean = str(col).strip()
-        col_upper = col_clean.upper()
-        
-        for target, patterns in expected_columns.items():
-            if target in column_mapping:
-                continue
-            for pattern in patterns:
-                if pattern.upper() == col_upper or pattern.upper() in col_upper:
-                    column_mapping[target] = col
-                    logger.info(f"  ✅ Mapped '{target}' → column: '{col}'")
-                    break
-    
-    # Special handling for PAYMENT_FREQUENCY
-    if 'PAYMENT_FREQUENCY' not in column_mapping:
-        for col in df.columns:
-            if col in column_mapping.values():
-                continue
-            sample = df[col].dropna().head(10)
-            if len(sample) > 0:
-                sample_str = ' '.join([str(x).upper() for x in sample])
-                if any(word in sample_str for word in ['MONTHLY', 'QUARTERLY', 'YEARLY', 'MONTH', 'QUARTER', 'YEAR']):
-                    column_mapping['PAYMENT_FREQUENCY'] = col
-                    logger.info(f"  ✅ Auto-detected PAYMENT_FREQUENCY column: '{col}'")
-                    break
-                numeric_sample = [x for x in sample if isinstance(x, (int, float)) and x in [0, 1, 2, 3, 4, 5, 12]]
-                if len(numeric_sample) > 0:
-                    column_mapping['PAYMENT_FREQUENCY'] = col
-                    logger.info(f"  ✅ Auto-detected PAYMENT_FREQUENCY column: '{col}'")
-                    break
-    
-    # If PROPOSALNO still not found, try to find by position or sample data
-    if 'PROPOSALNO' not in column_mapping:
-        for col in df.columns:
-            sample = df[col].dropna().head(3)
-            if len(sample) > 0:
-                sample_str = ' '.join([str(x) for x in sample])
-                if re.search(r'[A-Za-z]*\d{5,}', sample_str):
-                    column_mapping['PROPOSALNO'] = col
-                    logger.info(f"  ✅ Auto-detected PROPOSALNO column: '{col}'")
-                    break
-    
-    # If AGENT_CODE still not found, try to find by sample data
-    if 'AGENT_CODE' not in column_mapping:
-        for col in df.columns:
-            sample = df[col].dropna().head(3)
-            if len(sample) > 0:
-                sample_str = ' '.join([str(x) for x in sample])
-                if re.search(r'[0-9A-Z]{6,}', sample_str):
-                    column_mapping['AGENT_CODE'] = col
-                    logger.info(f"  ✅ Auto-detected AGENT_CODE column: '{col}'")
-                    break
-    
-    # If AFYC not found, look for columns with numbers
-    if 'AFYC' not in column_mapping:
-        for col in df.columns:
-            if col in column_mapping.values():
-                continue
-            sample = df[col].dropna().head(3)
-            if len(sample) > 0:
-                numeric_count = sum(1 for x in sample if isinstance(x, (int, float)) or (isinstance(x, str) and x.replace('.', '').isdigit()))
-                if numeric_count >= 2:
-                    column_mapping['AFYC'] = col
-                    logger.info(f"  ✅ Auto-detected AFYC column: '{col}'")
-                    break
-    
-    logger.info(f"\n📋 Final column mapping: {column_mapping}")
-    return column_mapping
-
-def process_excel_file(file_path, parse_entry_month_func=None, chunk_size=5000):
-    """
-    Process Report 316 Excel files (supports .xlsx, .xls, and .xlsb)
-    NOW STORES FULL ORIGINAL STATUS FROM EXCEL
-    """
-    file_ext = os.path.splitext(file_path)[1].lower()
-    file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
-    logger.info(f"🚀 Processing {file_size_mb:.2f}MB file with extension {file_ext}...")
-    
-    try:
-        # Read the Excel file
-        if file_ext == '.xlsb':
-            logger.info("📊 Using pyxlsb engine for XLSB file...")
-            df = pd.read_excel(file_path, engine='pyxlsb')
-        else:
-            df = pd.read_excel(file_path, engine='openpyxl' if file_ext == '.xlsx' else 'xlrd')
-        
-        logger.info(f"📄 Loaded {len(df)} rows and {len(df.columns)} columns")
-        
-        # Map columns for Report 316
-        column_mapping = map_report316_columns(df)
-        
-        # Check for essential columns
-        if 'AGENT_CODE' not in column_mapping:
-            logger.error("❌ AGENT_CODE column not found! Cannot proceed.")
-            logger.info(f"Available columns: {list(df.columns)}")
-            return 0, None
-        
-        if 'PROPOSALNO' not in column_mapping:
-            logger.error("❌ PROPOSALNO column not found! Cannot proceed.")
-            logger.info(f"Available columns: {list(df.columns)}")
-            return 0, None
-        
-        logger.info("✅ Required columns found. Processing data...")
-        
-        # Process rows
-        chunk_data = []
-        total_records = 0
-        matching_records = 0
-        
-        # Track unique status values for logging
-        unique_statuses = set()
-        
-        stats = {
-            'total_rows': len(df),
-            'no_agent': 0,
-            'no_proposal': 0,
-            'zero_premium': 0,
-            'payment_frequency_count': 0,
-            'submission_date_count': 0,
-            'enforce_date_count': 0
-        }
-        
-        for idx, row in df.iterrows():
-            # Get agent code
-            agent_code = row.get(column_mapping.get('AGENT_CODE'))
-            if pd.isna(agent_code) or str(agent_code).strip() == '':
-                stats['no_agent'] += 1
-                continue
-            
-            # Get proposal number
-            proposal_no = row.get(column_mapping.get('PROPOSALNO'))
-            if pd.isna(proposal_no) or str(proposal_no).strip() == '':
-                stats['no_proposal'] += 1
-                continue
-            
-            # Get premium value (AFYC)
-            afyc_col = column_mapping.get('AFYC')
-            premium = 0.0
-            if afyc_col and not pd.isna(row.get(afyc_col)):
-                afyc_value = row.get(afyc_col)
-                try:
-                    if isinstance(afyc_value, (int, float)):
-                        premium = float(afyc_value)
-                    elif isinstance(afyc_value, str):
-                        cleaned = re.sub(r'[RM$,%\s]', '', afyc_value)
-                        if cleaned and cleaned.replace('.', '').replace('-', '').isdigit():
-                            premium = float(cleaned)
-                except:
-                    premium = 0.0
-            
-            if premium == 0:
-                stats['zero_premium'] += 1
-            
-            # GET THE FULL ORIGINAL STATUS - DO NOT SIMPLIFY
-            status_col = column_mapping.get('PROPOSAL_STATUS')
-            original_status = 'pending'
-            if status_col and not pd.isna(row.get(status_col)):
-                original_status = get_original_status(row.get(status_col))
-            
-            # Track unique statuses for logging
-            if original_status not in unique_statuses:
-                unique_statuses.add(original_status)
-                logger.info(f"  📝 Found status value: '{original_status}'")
-            
-            # Get submission date (ENTRY_DATE)
-            submission_date = None
-            date_col = column_mapping.get('ENTRY_DATE')
-            if date_col and not pd.isna(row.get(date_col)):
-                submission_date = parse_ddmmyyyy(row.get(date_col))
-                if submission_date:
-                    stats['submission_date_count'] += 1
-                    if stats['submission_date_count'] <= 5:
-                        logger.info(f"  📅 Submission date {stats['submission_date_count']}: '{row.get(date_col)}' -> '{submission_date}'")
-            
-            # Get enforce date (RISK_COMMENCEMENT_DATE)
-            enforce_date = None
-            enforce_col = column_mapping.get('RISK_COMMENCEMENT_DATE')
-            if enforce_col and not pd.isna(row.get(enforce_col)):
-                enforce_date = parse_ddmmyyyy(row.get(enforce_col))
-                if enforce_date:
-                    stats['enforce_date_count'] += 1
-                    if stats['enforce_date_count'] <= 5:
-                        logger.info(f"  📅 Enforce date {stats['enforce_date_count']}: '{row.get(enforce_col)}' -> '{enforce_date}'")
-            
-            # Get payment frequency
-            payment_frequency = None
-            freq_col = column_mapping.get('PAYMENT_FREQUENCY')
-            if freq_col and not pd.isna(row.get(freq_col)):
-                raw_freq = row.get(freq_col)
-                payment_frequency = parse_payment_frequency(raw_freq)
-                if payment_frequency:
-                    stats['payment_frequency_count'] += 1
-            
-            # Get entry month
-            entry_month = None
-            entry_col = column_mapping.get('ENTRY_MONTH')
-            if entry_col and not pd.isna(row.get(entry_col)) and parse_entry_month_func:
-                entry_month = parse_entry_month_func(row.get(entry_col), submission_date)
-            
-            # Get product name
-            product_name = None
-            product_col = column_mapping.get('PRODUCT_NAME')
-            if product_col and not pd.isna(row.get(product_col)):
-                product_name = str(row.get(product_col)).strip()
-            
-            # Get client/agent name
-            client_name = None
-            name_col = column_mapping.get('AGENT_NAME')
-            if name_col and not pd.isna(row.get(name_col)):
-                client_name = str(row.get(name_col)).strip()
-            else:
-                client_name = f"Agent {agent_code}"
-            
-            matching_records += 1
-            
-            # Prepare row dict for database with ORIGINAL status
-            row_dict = {
-                'PROPOSALNO': str(proposal_no).strip(),
-                'POLICYNO': str(proposal_no).strip(),
-                'PROPOSAL_RECEIVED_DATE': submission_date,
-                'RISK_COMMENCEMENT_DATE': enforce_date,
-                'AGENT_CODE': str(agent_code).strip(),
-                'AGENT_NAME': client_name,
-                'AFYC': premium,
-                'PROPOSAL_STATUS': original_status,
-                'PRODUCT_NAME': product_name or "Standard",
-                'PAYMENT_FREQUENCY': payment_frequency,
-                'ENTRY_MONTH': entry_month,
-            }
-            
-            chunk_data.append(row_dict)
-            
-            if len(chunk_data) >= chunk_size:
-                df_chunk = pd.DataFrame(chunk_data)
-                logger.info(f"📦 Processing chunk with {len(df_chunk)} records")
-                
-                # Log unique statuses in this chunk
-                chunk_statuses = df_chunk['PROPOSAL_STATUS'].unique()
-                logger.info(f"  📝 Status values in this chunk: {list(chunk_statuses)}")
-                
-                # Count records with payment frequency
-                has_payment_freq = len(df_chunk[df_chunk['PAYMENT_FREQUENCY'].notna()])
-                logger.info(f"  💳 Records with Payment Frequency: {has_payment_freq}/{len(df_chunk)}")
-                
-                success, errors = sync_to_supabase_optimized(df_chunk, batch_size=100)
-                total_records += success
-                chunk_data = []
-                gc.collect()
-        
-        # Process remaining chunk
-        if chunk_data:
-            df_chunk = pd.DataFrame(chunk_data)
-            logger.info(f"📦 Processing final chunk with {len(df_chunk)} records")
-            
-            # Log unique statuses in final chunk
-            chunk_statuses = df_chunk['PROPOSAL_STATUS'].unique()
-            logger.info(f"  📝 Status values in final chunk: {list(chunk_statuses)}")
-            
-            has_payment_freq = len(df_chunk[df_chunk['PAYMENT_FREQUENCY'].notna()])
-            logger.info(f"  💳 Records with Payment Frequency: {has_payment_freq}/{len(df_chunk)}")
-            
-            success, errors = sync_to_supabase_optimized(df_chunk, batch_size=100)
-            total_records += success
-        
-        # Print statistics
-        logger.info(f"\n📊 PROCESSING STATISTICS:")
-        logger.info(f"  Total rows in Excel: {stats['total_rows']}")
-        logger.info(f"  Missing Agent Code: {stats['no_agent']}")
-        logger.info(f"  Missing Proposal No: {stats['no_proposal']}")
-        logger.info(f"  Zero Premium records: {stats['zero_premium']}")
-        logger.info(f"  Valid records processed: {matching_records}")
-        logger.info(f"  Successfully synced: {total_records}")
-        logger.info(f"\n📅 DATE PARSING STATISTICS:")
-        logger.info(f"  Submission dates parsed: {stats['submission_date_count']}/{matching_records}")
-        logger.info(f"  Enforce dates parsed: {stats['enforce_date_count']}/{matching_records}")
-        logger.info(f"\n📊 UNIQUE STATUS VALUES FOUND IN EXCEL:")
-        for status in sorted(unique_statuses):
-            logger.info(f"    - {status}")
-        logger.info(f"\n📊 PAYMENT FREQUENCY:")
-        logger.info(f"  Records with Payment Frequency: {stats['payment_frequency_count']}")
-        
-        return total_records, None
-        
-    except Exception as e:
-        logger.error(f"❌ Error processing file: {e}")
-        import traceback
-        traceback.print_exc()
-        return 0, None
-
-def process_report_316_large_file(file_path, parse_entry_month_func=None, chunk_size=5000):
-    """Process large Report 316 files with support for XLSB format"""
-    return process_excel_file(file_path, parse_entry_month_func, chunk_size)
-
-def process_report_316(file_path, parse_entry_month_func=None):
-    """Main function to process Report 316 files"""
+def process_report_316(file_path: str, progress: Optional[Callable[[int, str], None]] = None,
+                       client=None, batch_size: int = 500) -> Dict[str, Any]:
+    """Import a Report 316 file. Returns a result dict; raises ImportFailed on unusable files."""
     if not os.path.exists(file_path):
-        logger.error(f"❌ File not found: {file_path}")
-        return 0, None
-    
-    file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
-    logger.info(f"📏 File size: {file_size_mb:.2f}MB")
-    
-    return process_report_316_large_file(file_path, parse_entry_month_func)
+        raise ImportFailed(f"File not found: {os.path.basename(file_path)}")
+    db = client or require_client()
+    report = lambda pct, msg: progress(pct, msg) if progress else None  # noqa: E731
+
+    report(10, "Reading header...")
+    try:
+        table = open_table(file_path, header_score, min_score=len(REQUIRED))
+    except ValueError as exc:
+        raise ImportFailed(f"{exc}. The report needs at least a proposal number and an agent code column.") from exc
+    except Exception as exc:  # corrupt / password-protected / not really Excel
+        raise ImportFailed(f"Could not open the file as Excel ({type(exc).__name__}: {exc}). "
+                           "Check it opens in Excel and is saved as .xlsx, .xlsb or .xls.") from exc
+
+    mapping = map_columns(table.headers)
+    logger.info("Sheet '%s', header row %d, mapping: %s", table.sheet, table.header_row, mapping)
+
+    writer = BatchWriter("cases", "policy_number", batch_size=batch_size, client=db)
+    stats = Counter()
+    unknown_agents: Counter = Counter()
+    statuses: Counter = Counter()
+    seen_proposals = set()
+
+    def get(row: dict, target: str) -> Any:
+        col = mapping.get(target)
+        return row.get(col) if col else None
+
+    def date_of(row: dict, target: str, counter: str):
+        raw_value = get(row, target)
+        parsed = parse_date(raw_value)
+        if parsed is None and not is_blank(raw_value):
+            stats[counter] += 1
+            if len(bad_dates) < 10:
+                bad_dates.append(str(raw_value)[:40])
+        return parsed
+
+    bad_dates: List[str] = []
+    try:
+        report(15, "Loading agents...")
+        profile_codes = load_profile_codes(db)
+        if not profile_codes:
+            raise ImportFailed("No agents in the database yet. Import the Master Listing first.")
+        transfers = TransferResolver(db)
+
+        for raw in table.rows:
+            if not raw or all(v is None or str(v).strip() == "" for v in raw):
+                continue
+            stats["rows_scanned"] += 1
+            if stats["rows_scanned"] % 20000 == 0:
+                report(min(90, 20 + stats["rows_scanned"] // 20000), f"Scanned {stats['rows_scanned']:,} rows...")
+            row = row_dict(table.headers, raw)
+
+            agent = norm_code(get(row, "AGENT_CODE"))
+            if not agent:
+                stats["skipped_no_agent"] += 1
+                continue
+            proposal = norm_code(get(row, "PROPOSALNO"))
+            if not proposal:
+                stats["skipped_no_proposal"] += 1
+                continue
+            canonical = profile_codes.get(agent.upper())
+            if not canonical:
+                unknown_agents[agent] += 1
+                stats["skipped_unknown_agent"] += 1
+                continue
+
+            submission = date_of(row, "ENTRY_DATE", "unreadable_submission_dates")
+            enforce = date_of(row, "RISK_COMMENCEMENT_DATE", "unreadable_enforce_dates")
+            submission_db = date_to_db(submission)
+            status = norm_text(get(row, "PROPOSAL_STATUS")) or "pending"
+            statuses[status] += 1
+            credited = transfers.credited_agent(canonical, submission_db)
+
+            if proposal in seen_proposals:
+                stats["duplicate_rows"] += 1
+            seen_proposals.add(proposal)
+
+            writer.add({
+                "policy_number": proposal,
+                "agent_id": canonical,
+                "credited_agent_id": credited,
+                "original_agent_id": canonical if credited != canonical else None,
+                "client_name": norm_text(get(row, "AGENT_NAME")) or f"Agent {canonical}",
+                "premium": parse_number(get(row, "AFYC")),
+                "status": status,
+                "submission_date_timestamp": submission_db,
+                "enforce_date": date_to_db(enforce),
+                "product_type": norm_text(get(row, "PRODUCT_NAME")) or "Standard",
+                "payment_frequency": parse_frequency(get(row, "PAYMENT_FREQUENCY")),
+                "entry_month": parse_entry_month(get(row, "ENTRY_MONTH"), submission),
+                "updated_at": now_iso(),
+            })
+            stats["matched_rows"] += 1
+        report(92, "Saving last batch...")
+        writer.flush()
+    finally:
+        table.close()
+
+    if stats["rows_scanned"] == 0:
+        raise ImportFailed("The report has a header but no data rows.")
+    if stats["matched_rows"] == 0:
+        raise ImportFailed(
+            f"None of the {stats['rows_scanned']:,} rows belong to agents in the master listing "
+            f"({len(unknown_agents)} unknown agent codes, e.g. {', '.join(list(unknown_agents)[:5])}).")
+
+    missing_log = _write_missing_codes_log(unknown_agents)
+    result = {
+        "records": len(writer.saved_keys),
+        "unique_proposals": len(seen_proposals),
+        "unreadable_submission_dates": stats["unreadable_submission_dates"],
+        "unreadable_enforce_dates": stats["unreadable_enforce_dates"],
+        "unreadable_date_sample": bad_dates,
+        "rows_scanned": stats["rows_scanned"],
+        "matched_rows": stats["matched_rows"],
+        "duplicate_rows": stats["duplicate_rows"],
+        "skipped_unknown_agent": stats["skipped_unknown_agent"],
+        "skipped_no_agent": stats["skipped_no_agent"],
+        "skipped_no_proposal": stats["skipped_no_proposal"],
+        "unknown_agent_codes": len(unknown_agents),
+        "unknown_agent_sample": [c for c, _ in unknown_agents.most_common(50)],
+        "failed_rows": len(writer.errors),
+        "errors_sample": writer.errors[:20],
+        "status_values": dict(statuses.most_common(30)),
+        "sheet": table.sheet,
+        "header_row": table.header_row,
+        "column_mapping": mapping,
+        "missing_codes_log": os.path.basename(missing_log) if missing_log else None,
+    }
+    logger.info("Report 316 import finished: %s", {k: v for k, v in result.items() if k not in ("unknown_agent_sample", "errors_sample")})
+    report(100, "Complete")
+    return result
+
+
+# Backwards-compatible names used by older scripts.
+def process_report_316_large_file(file_path: str, *_args, **_kwargs):
+    return process_report_316(file_path)

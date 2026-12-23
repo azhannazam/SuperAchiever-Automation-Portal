@@ -32,3 +32,18 @@ python_engine/*.xlsx
 data/daily_submissions/*.xlsx
 python_engine/__pycache__/
 python_engine/venv/
+# Uploaded / generated data (may contain personal data) - never commit
+python_engine/uploads/
+python_engine/logs/
+python_engine/missing_agent_codes_*.txt
+data/daily_submissions/
+*.xlsx
+*.xlsb
+*.xls
+.env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/

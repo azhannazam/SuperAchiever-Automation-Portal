@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { PROFILE_COLUMNS } from "@/lib/profiles";
+import type { Database } from "@/integrations/supabase/types";
 import { 
   Trophy, 
   Medal, 
@@ -37,7 +40,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, subMonths, subDays } from "date-fns";
+import { format } from "date-fns";
 import {
   LineChart,
   Line,
@@ -49,24 +52,20 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import { toast } from "sonner";
-import * as XLSX from "xlsx";
+import { isAFYCEligible } from "@/lib/caseStatus";
+import { afycByAgent, creditedAgent, inPeriod, premiumOf, totalAFYC } from "@/lib/caseRules";
+import { mytMidnight, mytMonthRange, mytParts, mytToday, mytYearRange } from "@/lib/myTime";
+import { isActiveAgent, normalizeName, rankCategory } from "@/lib/ranks";
+import { fetchAll } from "@/lib/fetchAll";
 
 // --- TYPES & INTERFACES ---
-interface Profile {
-  agent_code: string;
-  full_name: string;
-  rank: string | null;
-  email: string | null;
-  introducer_name: string | null;
-  leader_name: string | null;
-  status?: string | null;
-}
-
-interface CaseWithDate {
-  premium: number;
-  submission_date_timestamp: string;
-  agent_id: string;
-}
+// Agents can't read emails (see lib/profiles.ts).
+type Profile = Omit<Database["public"]["Tables"]["profiles"]["Row"], "email">;
+type CaseRow = Pick<
+  Database["public"]["Tables"]["cases"]["Row"],
+  "id" | "premium" | "status" | "agent_id" | "credited_agent_id" | "submission_date_timestamp" | "enforce_date"
+>;
+type TimeFilter = "day" | "month" | "year";
 
 interface LeaderboardEntry {
   rank: number;
@@ -120,6 +119,8 @@ const rankCategories = [
   { id: "Agt", label: "Agent", description: "Insurance Agent" },
 ];
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 function getRankIcon(rank: number) {
   switch (rank) {
     case 1: return <Crown className="h-5 w-5 text-yellow-500" />;
@@ -137,108 +138,254 @@ const formatAFYC = (value: number): string => {
   });
 };
 
-// Helper function to check if status is approved/inforce
-const isApprovedStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('inforce') || 
-         statusLower.includes('approved') || 
-         statusLower.includes('issued');
-};
+const byPremium = <T extends { premium: number }>(a: T, b: T) => b.premium - a.premium;
+const withRanks = (list: LeaderboardEntry[]) => [...list].sort(byPremium).map((item, index) => ({ ...item, rank: index + 1 }));
 
-// Helper function to check if status is pending (includes postponed)
-const isPendingStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('pending') || 
-         statusLower.includes('underwriting') || 
-         statusLower.includes('counter') || 
-         statusLower.includes('payment') ||
-         statusLower.includes('postponed') ||
-         statusLower === 'entered';
-};
+/**
+ * Builds every leaderboard number from one profiles + cases snapshot, so all
+ * tabs (and the group total) agree. Production = AFYC-eligible cases credited
+ * via credited_agent_id (fallback agent_id). All-time, as before.
+ */
+function buildLeaderboards(profiles: Profile[], cases: CaseRow[], currentUserCode: string) {
+  const codeOf = (p: Profile) => (p.agent_code ?? "").trim();
+  const profileCodes = new Set(profiles.map(codeOf));
+  const stats = afycByAgent(cases);
 
-// Helper function to check if status is active (approved or pending)
-const isActiveStatus = (status: string): boolean => {
-  return isApprovedStatus(status) || isPendingStatus(status);
-};
+  let orphanedCases = 0;
+  let orphanedPremium = 0;
+  let totalGroupCases = 0;
+  for (const c of cases) {
+    if (!isAFYCEligible(c.status)) continue;
+    totalGroupCases += 1;
+    if (!profileCodes.has(creditedAgent(c))) {
+      orphanedCases += 1;
+      orphanedPremium += premiumOf(c);
+    }
+  }
+
+  const entries: LeaderboardEntry[] = profiles.map((p) => {
+    const s = stats.get(codeOf(p)) ?? { afyc: 0, cases: 0 };
+    return {
+      rank: 0,
+      name: p.full_name || "Unknown",
+      agentCode: p.agent_code || "",
+      cases: s.cases,
+      premium: s.afyc,
+      rank_title: p.rank || "Agent",
+      isCurrentUser: !!currentUserCode && codeOf(p) === currentUserCode.trim(),
+      leader_name: p.leader_name,
+      introducer_name: p.introducer_name,
+    };
+  });
+
+  // --- Hierarchy: each person has ONE parent (leader first, else introducer),
+  // matched by agent code or normalised name, so nobody is counted twice. ---
+  const nameToCode = new Map<string, string>();
+  profiles.forEach((p) => {
+    const n = normalizeName(p.full_name);
+    if (n && !nameToCode.has(n)) nameToCode.set(n, codeOf(p));
+  });
+  const resolve = (ref: string | null | undefined): string | null => {
+    const t = (ref ?? "").trim();
+    if (!t) return null;
+    if (profileCodes.has(t)) return t;
+    return nameToCode.get(normalizeName(t)) ?? null;
+  };
+  const childrenOf = new Map<string, Profile[]>();
+  profiles.forEach((p) => {
+    const parent = resolve(p.leader_name) ?? resolve(p.introducer_name);
+    if (!parent || parent === codeOf(p)) return;
+    childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), p]);
+  });
+
+  const entryByCode = new Map(entries.map((e) => [e.agentCode.trim(), e]));
+  const recruitedBy = (p: Profile) => p.introducer_name || p.leader_name;
+  const toAgentEntry = (p: Profile): AgentEntry => {
+    const e = entryByCode.get(codeOf(p))!;
+    return { name: e.name, agentCode: e.agentCode, premium: e.premium, cases: e.cases, rank: e.rank_title, recruited_by: recruitedBy(p) };
+  };
+  const childrenIn = (code: string, cat: ReturnType<typeof rankCategory>) =>
+    (childrenOf.get(code) ?? []).filter((c) => rankCategory(c.rank) === cat);
+
+  // Individual rankings list ACTIVE people only (same rule as Live Rankings);
+  // team totals below still include production by members who have since left.
+  const activeIdx = new Set(profiles.map((p, i) => (isActiveAgent(p) ? i : -1)).filter((i) => i >= 0));
+  const agmProfiles = profiles.filter((p) => rankCategory(p.rank) === "AGM" && isActiveAgent(p));
+  const adProfiles = profiles.filter((p) => rankCategory(p.rank) === "AD" && isActiveAgent(p));
+
+  const agmProductionList: AGMEntry[] = agmProfiles
+    .map((p) => {
+      const own = entryByCode.get(codeOf(p))!;
+      const agents = childrenIn(codeOf(p), "AGENT").map(toAgentEntry);
+      return {
+        name: own.name,
+        agentCode: own.agentCode,
+        premium: own.premium + agents.reduce((s, a) => s + a.premium, 0),
+        cases: own.cases + agents.reduce((s, a) => s + a.cases, 0),
+        agents,
+        recruited_by: recruitedBy(p),
+      };
+    })
+    .sort(byPremium);
+
+  const adProduction: ADProduction[] = adProfiles
+    .map((p) => {
+      const own = entryByCode.get(codeOf(p))!;
+      // AGM entries here carry the AGM's OWN production; their agents are listed separately.
+      const agms: AGMEntry[] = childrenIn(codeOf(p), "AGM").map((agm) => {
+        const a = toAgentEntry(agm);
+        return { name: a.name, agentCode: a.agentCode, premium: a.premium, cases: a.cases, agents: childrenIn(codeOf(agm), "AGENT").map(toAgentEntry), recruited_by: a.recruited_by };
+      });
+      const agents = childrenIn(codeOf(p), "AGENT").map(toAgentEntry);
+      const agmsTotal = agms.reduce((sum, agm) => sum + agm.premium + agm.agents.reduce((s, a) => s + a.premium, 0), 0);
+      const agmsCases = agms.reduce((sum, agm) => sum + agm.cases + agm.agents.reduce((s, a) => s + a.cases, 0), 0);
+      return {
+        adName: own.name,
+        adCode: own.agentCode,
+        totalPremium: own.premium + agents.reduce((s, a) => s + a.premium, 0) + agmsTotal,
+        totalCases: own.cases + agents.reduce((s, a) => s + a.cases, 0) + agmsCases,
+        agms,
+        agents,
+        recruited_by: recruitedBy(p),
+      };
+    })
+    .sort((a, b) => b.totalPremium - a.totalPremium);
+
+  const leaderboardData: Record<string, LeaderboardEntry[]> = {
+    GAD: withRanks(entries.filter((_e, i) => activeIdx.has(i))),
+    // AD tab shows each AD with their whole hierarchy's production.
+    AD: adProduction.map((ad, index) => ({
+      rank: index + 1,
+      name: ad.adName,
+      agentCode: ad.adCode,
+      cases: ad.totalCases,
+      premium: ad.totalPremium,
+      rank_title: "AD",
+      isCurrentUser: !!currentUserCode && currentUserCode.trim() === ad.adCode.trim(),
+    })),
+    AGM: withRanks(entries.filter((_e, i) => activeIdx.has(i) && rankCategory(profiles[i].rank) === "AGM")),
+    Agt: withRanks(entries.filter((_e, i) => activeIdx.has(i) && rankCategory(profiles[i].rank) === "AGENT")),
+  };
+
+  return {
+    leaderboardData,
+    adProduction,
+    agmProductionList,
+    totalGroupProduction: totalAFYC(cases),
+    totalGroupCases,
+    orphanedCases,
+    orphanedPremium,
+    dbStats: {
+      total: cases.length,
+      withPremium: cases.filter((c) => premiumOf(c) > 0).length,
+      withoutPremium: cases.filter((c) => premiumOf(c) <= 0).length,
+    },
+    activeMembersCount: profiles.filter(isActiveAgent).length,
+  };
+}
+
+/** AFYC trend in Malaysia time: last 7 days, last 6 months or last 3 years. */
+function buildProductionTrend(cases: CaseRow[], timeFilter: TimeFilter): ProductionData[] {
+  const eligible = cases.filter((c) => isAFYCEligible(c.status));
+  const today = mytToday();
+  const buckets: { period: string; range: { start: Date; end: Date } }[] = [];
+
+  if (timeFilter === "month") {
+    for (let i = 5; i >= 0; i--) {
+      const range = mytMonthRange(today.year, today.month - i);
+      const p = mytParts(range.start);
+      buckets.push({ period: `${MONTHS[p.month]} ${p.year}`, range });
+    }
+  } else if (timeFilter === "day") {
+    for (let i = 6; i >= 0; i--) {
+      const range = { start: mytMidnight(today.year, today.month, today.day - i), end: mytMidnight(today.year, today.month, today.day - i + 1) };
+      const p = mytParts(range.start);
+      buckets.push({ period: `${String(p.day).padStart(2, "0")} ${MONTHS[p.month]}`, range });
+    }
+  } else {
+    for (let i = 2; i >= 0; i--) {
+      const year = today.year - i;
+      buckets.push({ period: year.toString(), range: mytYearRange(year) });
+    }
+  }
+
+  return buckets.map(({ period, range }) => ({
+    period,
+    total: totalAFYC(eligible.filter((c) => inPeriod(c, range))),
+  }));
+}
 
 export default function Leaderboards() {
-  const { user, role, isLoading } = useAuth();
+  const { user, isLoading, isAdmin, profile } = useAuth();
   const [activeCategory, setActiveCategory] = useState("GAD");
-  const [leaderboardData, setLeaderboardData] = useState<Record<string, LeaderboardEntry[]>>({
-    GAD: [], AD: [], AGM: [], Agt: []
-  });
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [cases, setCases] = useState<CaseRow[]>([]);
   const [loadingData, setLoadingData] = useState(true);
-  const [adProduction, setAdProduction] = useState<ADProduction[]>([]);
-  const [agmProductionList, setAgmProductionList] = useState<AGMEntry[]>([]);
   const [selectedAD, setSelectedAD] = useState<ADProduction | null>(null);
   const [selectedAGM, setSelectedAGM] = useState<AGMEntry | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [agmDialogOpen, setAgmDialogOpen] = useState(false);
-  const [timeFilter, setTimeFilter] = useState<"day" | "month" | "year">("month");
-  const [productionData, setProductionData] = useState<ProductionData[]>([]);
-  const [totalGroupProduction, setTotalGroupProduction] = useState(0);
-  const [totalGroupCases, setTotalGroupCases] = useState(0);
-  const [profilesMap, setProfilesMap] = useState<Map<string, Profile>>(new Map());
-  const [allCases, setAllCases] = useState<CaseWithDate[]>([]);
-  const [debugInfo, setDebugInfo] = useState<string>("");
-  const [orphanedCases, setOrphanedCases] = useState(0);
-  const [orphanedPremium, setOrphanedPremium] = useState(0);
-  const [dbStats, setDbStats] = useState<{ total: number; withPremium: number; withoutPremium: number }>({
-    total: 0,
-    withPremium: 0,
-    withoutPremium: 0
-  });
-  const [currentUserCode, setCurrentUserCode] = useState<string>("");
-  const [hierarchiesBuilt, setHierarchiesBuilt] = useState(false);
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>("month");
+  // The agent code linked to this login (profiles.id = auth user id), if any.
+  const currentUserCode = profile?.agent_code?.trim() ?? "";
   const [exporting, setExporting] = useState(false);
-  const [activeMembersCount, setActiveMembersCount] = useState(0);
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
-  const API_BASE_URL = "http://127.0.0.1:8000";
-
+  // Load profiles + cases ONCE (all pages) after auth settles; ignore stale responses.
   useEffect(() => {
-    if (user) {
-      fetchCurrentUserCode();
-      fetchRealLeaderboard();
-      fetchTotalProduction();
-    }
-  }, [user]);
+    if (isLoading || !user) return;
+    let cancelled = false;
 
-  const fetchCurrentUserCode = async () => {
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('agent_code')
-        .eq('email', user?.email)
-        .maybeSingle();
-      
-      if (data?.agent_code) {
-        setCurrentUserCode(data.agent_code);
+    const fetchRealLeaderboard = async () => {
+      try {
+        setLoadingData(true);
+        const [profilesData, casesData] = await Promise.all([
+          fetchAll(() => supabase.from('profiles').select(PROFILE_COLUMNS).order('id')),
+          fetchAll(() =>
+            supabase
+              .from('cases')
+              .select('id, premium, status, agent_id, credited_agent_id, submission_date_timestamp, enforce_date')
+              .order('id'),
+          ),
+        ]);
+        if (cancelled) return;
+        setProfiles(profilesData);
+        setCases(casesData);
+      } catch (err) {
+        console.error("Error fetching leaderboard:", err);
+        if (!cancelled) toast.error(`Could not load leaderboard: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (!cancelled) setLoadingData(false);
       }
-    } catch (err) {
-      console.error("Error fetching user code:", err);
-    }
-  };
+    };
 
-  useEffect(() => {
-    if (activeCategory === "GAD" && allCases.length > 0) {
-      calculateProductionByTimeFilter();
-    }
-  }, [activeCategory, timeFilter, allCases]);
+    fetchRealLeaderboard();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isLoading]);
 
-  useEffect(() => {
-    // Only build hierarchies once when data is loaded and not yet built
-    if (!loadingData && leaderboardData.GAD.length > 0 && !hierarchiesBuilt) {
-      buildHierarchies();
-      setHierarchiesBuilt(true);
-    }
-  }, [loadingData, leaderboardData.GAD.length, hierarchiesBuilt]);
+  // Everything below is derived, so it updates when currentUserCode arrives.
+  const {
+    leaderboardData,
+    adProduction,
+    agmProductionList,
+    totalGroupProduction,
+    totalGroupCases,
+    orphanedCases,
+    orphanedPremium,
+    dbStats,
+    activeMembersCount,
+  } = useMemo(() => buildLeaderboards(profiles, cases, currentUserCode), [profiles, cases, currentUserCode]);
+
+  const productionData = useMemo(() => buildProductionTrend(cases, timeFilter), [cases, timeFilter]);
 
   const scrollToUser = () => {
     const userElement = document.getElementById(`user-${currentUserCode}`);
-    if (userElement) {
+    if (!userElement) {
+      toast.info("You are not listed in this tab and period. Try another rank tab or time period.");
+      return;
+    }
+    {
       userElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
       userElement.classList.add('ring-2', 'ring-primary', 'ring-offset-2');
       setTimeout(() => {
@@ -247,493 +394,11 @@ export default function Leaderboards() {
     }
   };
 
-  const fetchTotalProduction = async () => {
-    try {
-      console.log("🔍 Fetching total production from API...");
-      const response = await fetch(`${API_BASE_URL}/api/total-production`);
-      if (response.ok) {
-        const data = await response.json();
-        setTotalGroupProduction(data.total);
-        setTotalGroupCases(data.count);
-        
-        if (allCases.length > 0) {
-          const localTotal = allCases.reduce((sum, c) => sum + c.premium, 0);
-          setDebugInfo(`API: ${data.total.toFixed(2)} | Local: ${localTotal.toFixed(2)} | Diff: ${(data.total - localTotal).toFixed(2)}`);
-        }
-      }
-    } catch (err) {
-      console.error("❌ Error fetching total production:", err);
-    }
-  };
-
-  const calculateProductionByTimeFilter = () => {
-    if (allCases.length === 0) return;
-
-    const now = new Date();
-    let groupedData: Map<string, number> = new Map();
-
-    if (timeFilter === "month") {
-      for (let i = 5; i >= 0; i--) {
-        const date = subMonths(now, i);
-        const monthStart = startOfMonth(date);
-        const monthEnd = endOfMonth(date);
-        
-        const monthCases = allCases.filter(c => {
-          const caseDate = new Date(c.submission_date_timestamp);
-          return caseDate >= monthStart && caseDate <= monthEnd;
-        });
-        
-        const monthTotal = monthCases.reduce((sum, c) => sum + c.premium, 0);
-        groupedData.set(format(date, "MMM yyyy"), monthTotal);
-      }
-    } else if (timeFilter === "day") {
-      for (let i = 6; i >= 0; i--) {
-        const date = subDays(now, i);
-        const dayStart = new Date(date.setHours(0, 0, 0, 0));
-        const dayEnd = new Date(date.setHours(23, 59, 59, 999));
-        
-        const dayCases = allCases.filter(c => {
-          const caseDate = new Date(c.submission_date_timestamp);
-          return caseDate >= dayStart && caseDate <= dayEnd;
-        });
-        
-        const dayTotal = dayCases.reduce((sum, c) => sum + c.premium, 0);
-        groupedData.set(format(date, "dd MMM"), dayTotal);
-      }
-    } else {
-      const currentYear = now.getFullYear();
-      for (let i = 2; i >= 0; i--) {
-        const year = currentYear - i;
-        const yearStart = startOfYear(new Date(year, 0, 1));
-        const yearEnd = endOfYear(new Date(year, 0, 1));
-        
-        const yearCases = allCases.filter(c => {
-          const caseDate = new Date(c.submission_date_timestamp);
-          return caseDate >= yearStart && caseDate <= yearEnd;
-        });
-        
-        const yearTotal = yearCases.reduce((sum, c) => sum + c.premium, 0);
-        groupedData.set(year.toString(), yearTotal);
-      }
-    }
-
-    const data: ProductionData[] = Array.from(groupedData.entries()).map(([period, total]) => ({
-      period,
-      total
-    }));
-
-    setProductionData(data);
-  };
-
-  const buildHierarchies = () => {
-    console.log("Building hierarchies...");
-    const adResults = buildADHierarchy();
-    setAdProduction(adResults);
-    
-    const agmResults = buildAGMHierarchy();
-    setAgmProductionList(agmResults);
-    
-    updateADTabLeaderboard(adResults);
-  };
-
-  const getRecruitedByName = (agentCode: string): string | null => {
-    const profile = profilesMap.get(agentCode);
-    if (profile) {
-      return profile.introducer_name || profile.leader_name;
-    }
-    return null;
-  };
-
-  const buildADHierarchy = (): ADProduction[] => {
-    const ads = leaderboardData.AD.map(ad => ({
-      name: ad.name,
-      code: ad.agentCode,
-      premium: ad.premium,
-      cases: ad.cases,
-      recruited_by: getRecruitedByName(ad.agentCode)
-    }));
-
-    const agms = leaderboardData.AGM.map(agm => ({
-      name: agm.name,
-      code: agm.agentCode,
-      premium: agm.premium,
-      cases: agm.cases,
-      recruited_by: getRecruitedByName(agm.agentCode)
-    }));
-
-    const agentsMap = new Map<string, AgentEntry>();
-    
-    leaderboardData.GAD.forEach(person => {
-      const rankUpper = String(person.rank_title).toUpperCase();
-      const isAD = rankUpper.includes("AGENCY DIRECTOR") || rankUpper.includes("AD");
-      const isAGM = rankUpper.includes("AGENCY GROWTH MANAGER") || rankUpper.includes("AGM");
-      const isGAD = rankUpper.includes("GROUP AGENCY DIRECTOR") || rankUpper.includes("GAD");
-      
-      if (!isAD && !isAGM && !isGAD) {
-        agentsMap.set(person.agentCode, {
-          name: person.name,
-          agentCode: person.agentCode,
-          premium: person.premium,
-          cases: person.cases,
-          rank: person.rank_title,
-          recruited_by: getRecruitedByName(person.agentCode)
-        });
-      }
-    });
-
-    const adProductionList: ADProduction[] = ads.map(ad => {
-      const countedAgentCodes = new Set<string>();
-      const agmsUnderAD: AGMEntry[] = [];
-      const agentsUnderAD: AgentEntry[] = [];
-      
-      agms.forEach(agm => {
-        const agmProfile = profilesMap.get(agm.code);
-        if (agmProfile) {
-          const isUnderThisAD = 
-            (agmProfile.introducer_name && 
-              (agmProfile.introducer_name === ad.name || 
-               agmProfile.introducer_name === ad.code)) ||
-            (agmProfile.leader_name && 
-              (agmProfile.leader_name === ad.name || 
-               agmProfile.leader_name === ad.code));
-          
-          if (isUnderThisAD) {
-            const agentsUnderAGM: AgentEntry[] = [];
-            agentsMap.forEach((agent, agentCode) => {
-              const agentProfile = profilesMap.get(agentCode);
-              if (agentProfile && !countedAgentCodes.has(agentCode)) {
-                const isUnderThisAGM = 
-                  (agentProfile.introducer_name && 
-                    (agentProfile.introducer_name === agm.name || 
-                     agentProfile.introducer_name === agm.code)) ||
-                  (agentProfile.leader_name && 
-                    (agentProfile.leader_name === agm.name || 
-                     agentProfile.leader_name === agm.code));
-                
-                if (isUnderThisAGM) {
-                  agentsUnderAGM.push(agent);
-                  countedAgentCodes.add(agentCode);
-                }
-              }
-            });
-            
-            agmsUnderAD.push({
-              name: agm.name,
-              agentCode: agm.code,
-              premium: agm.premium,
-              cases: agm.cases,
-              agents: agentsUnderAGM,
-              recruited_by: agm.recruited_by
-            });
-            countedAgentCodes.add(agm.code);
-          }
-        }
-      });
-      
-      agentsMap.forEach((agent, agentCode) => {
-        if (countedAgentCodes.has(agentCode)) return;
-        
-        const profile = profilesMap.get(agentCode);
-        if (profile) {
-          const isDirectUnderAD = 
-            (profile.introducer_name && 
-              (profile.introducer_name === ad.name || 
-               profile.introducer_name === ad.code)) ||
-            (profile.leader_name && 
-              (profile.leader_name === ad.name || 
-               profile.leader_name === ad.code));
-          
-          if (isDirectUnderAD) {
-            agentsUnderAD.push(agent);
-            countedAgentCodes.add(agentCode);
-          }
-        }
-      });
-
-      const agmsTotal = agmsUnderAD.reduce((sum, agm) => sum + agm.premium + agm.agents.reduce((s, a) => s + a.premium, 0), 0);
-      const agmsCases = agmsUnderAD.reduce((sum, agm) => sum + agm.cases + agm.agents.reduce((s, a) => s + a.cases, 0), 0);
-      const agentsTotal = agentsUnderAD.reduce((sum, agent) => sum + agent.premium, 0);
-      const agentsCases = agentsUnderAD.reduce((sum, agent) => sum + agent.cases, 0);
-
-      return {
-        adName: ad.name,
-        adCode: ad.code,
-        totalPremium: ad.premium + agentsTotal + agmsTotal,
-        totalCases: ad.cases + agentsCases + agmsCases,
-        agms: agmsUnderAD,
-        agents: agentsUnderAD,
-        recruited_by: ad.recruited_by
-      };
-    });
-
-    return adProductionList.sort((a, b) => b.totalPremium - a.totalPremium);
-  };
-
-  const buildAGMHierarchy = (): AGMEntry[] => {
-    const agms = leaderboardData.AGM.map(agm => ({
-      name: agm.name,
-      code: agm.agentCode,
-      premium: agm.premium,
-      cases: agm.cases,
-      recruited_by: getRecruitedByName(agm.agentCode)
-    }));
-
-    const agentsMap = new Map<string, AgentEntry>();
-    
-    leaderboardData.GAD.forEach(person => {
-      const rankUpper = String(person.rank_title).toUpperCase();
-      const isAD = rankUpper.includes("AGENCY DIRECTOR") || rankUpper.includes("AD");
-      const isAGM = rankUpper.includes("AGENCY GROWTH MANAGER") || rankUpper.includes("AGM");
-      const isGAD = rankUpper.includes("GROUP AGENCY DIRECTOR") || rankUpper.includes("GAD");
-      
-      if (!isAD && !isAGM && !isGAD) {
-        agentsMap.set(person.agentCode, {
-          name: person.name,
-          agentCode: person.agentCode,
-          premium: person.premium,
-          cases: person.cases,
-          rank: person.rank_title,
-          recruited_by: getRecruitedByName(person.agentCode)
-        });
-      }
-    });
-
-    const agmProductionList: AGMEntry[] = agms.map(agm => {
-      const agentsUnderAGM: AgentEntry[] = [];
-      
-      agentsMap.forEach((agent, agentCode) => {
-        const profile = profilesMap.get(agentCode);
-        if (profile) {
-          const isUnderThisAGM = 
-            (profile.introducer_name && 
-              (profile.introducer_name === agm.name || 
-               profile.introducer_name === agm.code)) ||
-            (profile.leader_name && 
-              (profile.leader_name === agm.name || 
-               profile.leader_name === agm.code));
-          
-          if (isUnderThisAGM) {
-            agentsUnderAGM.push(agent);
-          }
-        }
-      });
-
-      const agentsTotal = agentsUnderAGM.reduce((sum, agent) => sum + agent.premium, 0);
-      const agentsCases = agentsUnderAGM.reduce((sum, agent) => sum + agent.cases, 0);
-
-      return {
-        name: agm.name,
-        agentCode: agm.code,
-        premium: agm.premium + agentsTotal,
-        cases: agm.cases + agentsCases,
-        agents: agentsUnderAGM,
-        recruited_by: agm.recruited_by
-      };
-    });
-
-    return agmProductionList.sort((a, b) => b.premium - a.premium);
-  };
-
-  const updateADTabLeaderboard = (adResults: ADProduction[]) => {
-    const updatedADLeaderboard = adResults.map((ad, index) => ({
-      rank: index + 1,
-      name: ad.adName,
-      agentCode: ad.adCode,
-      cases: ad.totalCases,
-      premium: ad.totalPremium,
-      rank_title: "AD",
-      isCurrentUser: currentUserCode === ad.adCode,
-    }));
-    
-    setLeaderboardData(prev => ({
-      ...prev,
-      AD: updatedADLeaderboard
-    }));
-  };
-
-  const fetchAllCasesWithPagination = async (table: string, select: string, pageSize: number = 1000) => {
-    let allData: any[] = [];
-    let page = 0;
-    let hasMore = true;
-
-    while (hasMore) {
-      const { data, error } = await supabase
-        .from(table)
-        .select(select)
-        .range(page * pageSize, (page + 1) * pageSize - 1);
-
-      if (error) throw error;
-      
-      if (data && data.length > 0) {
-        allData = [...allData, ...data];
-        page++;
-        console.log(`📊 Fetched page ${page}: ${data.length} records from ${table} (total so far: ${allData.length})`);
-      }
-      
-      if (!data || data.length < pageSize) {
-        hasMore = false;
-      }
-    }
-
-    return allData;
-  };
-
-  const fetchRealLeaderboard = async () => {
-    try {
-      setLoadingData(true);
-      setHierarchiesBuilt(false);
-      
-      const { count: totalCasesCount, error: countError } = await supabase
-        .from('cases')
-        .select('*', { count: 'exact', head: true });
-
-      if (countError) throw countError;
-      console.log("📊 Total cases in database:", totalCasesCount);
-
-      const { data: profilesData, error: profilesError } = await supabase
-        .from('profiles')
-        .select('*');
-
-      if (profilesError) throw profilesError;
-
-      // Calculate active members count based on status = 'active'
-      const activeCount = profilesData?.filter(p => p.status?.toLowerCase() === 'active').length || 0;
-      setActiveMembersCount(activeCount);
-      console.log("📊 Active Members Count (status='active'):", activeCount);
-
-      const profileMap = new Map<string, Profile>();
-      profilesData?.forEach((profile: any) => {
-        profileMap.set(profile.agent_code, profile);
-      });
-      setProfilesMap(profileMap);
-
-      const allCasesWithDates = await fetchAllCasesWithPagination(
-        'cases', 
-        'premium, submission_date_timestamp, agent_id, credited_agent_id'
-      );
-
-      // Filter cases to only include active cases (approved or pending)
-      // We need to fetch the status for each case first
-      const allCasesWithStatus = await fetchAllCasesWithPagination(
-        'cases',
-        'premium, submission_date_timestamp, agent_id, credited_agent_id, status'
-      );
-
-      // Filter to only active cases (approved/inforce or pending)
-      const activeCasesWithDates = allCasesWithStatus.filter(c => isActiveStatus(c.status));
-      
-      const formattedCases = activeCasesWithDates.map(c => ({
-        premium: Number(c.premium || 0),
-        submission_date_timestamp: c.submission_date_timestamp,
-        agent_id: c.agent_id || c.credited_agent_id
-      }));
-      
-      setAllCases(formattedCases);
-
-      // Calculate total group production from active cases only
-      const activeTotal = activeCasesWithDates.reduce((sum, c) => sum + (Number(c.premium) || 0), 0);
-      setTotalGroupProduction(activeTotal);
-      setTotalGroupCases(activeCasesWithDates.length);
-
-      const allCasesData = await fetchAllCasesWithPagination(
-        'cases',
-        'premium, agent_id, credited_agent_id, status'
-      );
-
-      if (allCasesData && profilesData) {
-        const stats: Record<string, { premium: number; cases: number }> = {};
-        let orphanedCount = 0;
-        let orphanedTotal = 0;
-        let matchedTotal = 0;
-
-        allCasesData.forEach((c: any) => {
-          const amt = Number(c.premium || 0);
-          const agentId = c.credited_agent_id || c.agent_id;
-          
-          // Only include active cases (approved/inforce or pending)
-          if (!isActiveStatus(c.status)) return;
-          
-          if (profileMap.has(agentId)) {
-            if (!stats[agentId]) stats[agentId] = { premium: 0, cases: 0 };
-            stats[agentId].premium += amt;
-            stats[agentId].cases += 1;
-            matchedTotal += amt;
-          } else {
-            orphanedCount++;
-            orphanedTotal += amt;
-          }
-        });
-
-        setOrphanedCases(orphanedCount);
-        setOrphanedPremium(orphanedTotal);
-        setDbStats({
-          total: allCasesData.length,
-          withPremium: allCasesData.filter((c: any) => c.premium > 0).length,
-          withoutPremium: allCasesData.filter((c: any) => !c.premium || c.premium === 0).length
-        });
-
-        const categories: Record<string, LeaderboardEntry[]> = { 
-          GAD: [], 
-          AD: [], 
-          AGM: [], 
-          Agt: [] 
-        };
-        
-        profilesData.forEach((p: any) => {
-          const pStats = stats[p.agent_code] || { premium: 0, cases: 0 };
-          const rankTitle = p.rank || "Agent";
-          
-          const entry: LeaderboardEntry = {
-            rank: 0,
-            name: p.full_name || "Unknown",
-            agentCode: p.agent_code || "",
-            cases: pStats.cases,
-            premium: pStats.premium,
-            rank_title: rankTitle,
-            isCurrentUser: p.email === user?.email,
-            leader_name: p.leader_name,
-            introducer_name: p.introducer_name
-          };
-
-          categories["GAD"].push(entry);
-
-          const rankUpper = String(rankTitle).toUpperCase();
-          
-          if (rankUpper.includes("AGENCY DIRECTOR") || rankUpper.includes("AD")) {
-            categories["AD"].push(entry);
-          } 
-          else if (rankUpper.includes("AGENCY GROWTH MANAGER") || rankUpper.includes("AGM")) {
-            categories["AGM"].push(entry);
-          } 
-          else if (!rankUpper.includes("GROUP AGENCY DIRECTOR") && 
-                   !rankUpper.includes("GAD") && 
-                   !rankUpper.includes("AGENCY DIRECTOR") && 
-                   !rankUpper.includes("AD") &&
-                   !rankUpper.includes("AGENCY GROWTH MANAGER") && 
-                   !rankUpper.includes("AGM")) {
-            categories["Agt"].push(entry);
-          }
-        });
-
-        categories["GAD"].sort((a, b) => b.premium - a.premium);
-        categories["GAD"] = categories["GAD"].map((item, index) => ({ ...item, rank: index + 1 }));
-        
-        categories["Agt"].sort((a, b) => b.premium - a.premium);
-        categories["Agt"] = categories["Agt"].map((item, index) => ({ ...item, rank: index + 1 }));
-
-        setLeaderboardData(categories);
-      }
-    } catch (err) {
-      console.error("Error fetching leaderboard:", err);
-    } finally {
-      setLoadingData(false);
-    }
-  };
-
-  const handleExportStyledExcel = () => {
+  const handleExportStyledExcel = async () => {
     setExporting(true);
 
     try {
+      const XLSX = await import("xlsx"); // loaded only when exporting
       const wb = XLSX.utils.book_new();
       const currentData = leaderboardData[activeCategory] || [];
       const categoryLabel = rankCategories.find(c => c.id === activeCategory)?.label || activeCategory;
@@ -888,58 +553,39 @@ export default function Leaderboards() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              <Trophy className="h-7 w-7 text-yellow-500" />
-              Live Leaderboards
-            </h1>
-            <p className="text-muted-foreground">Real-time rankings with hierarchical production attribution</p>
-          </div>
-          <div className="flex items-center gap-2">
-            {currentUserCode && (
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={scrollToUser}
-                className="flex items-center gap-2 border-primary/20 hover:bg-primary/5"
-              >
-                <UserCircle className="h-4 w-4 text-primary" />
-                Jump to Me
-              </Button>
-            )}
-            {isAdmin && currentData.length > 0 && (
-              <>
-                <Button 
-                  onClick={handleExportStyledExcel} 
-                  disabled={exporting}
-                  className="flex gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 shadow-lg transition-all duration-300"
-                >
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileSpreadsheet className="h-4 w-4" />
-                  )} 
-                  Export Excel
+        <PageHeader
+          title="Leaderboards"
+          icon={Trophy}
+          description="Rankings from the latest uploaded cases, with production credited up the hierarchy"
+          actions={
+            <>
+              {currentUserCode && (
+                <Button variant="outline" onClick={scrollToUser} className="gap-2" aria-label="Jump to me">
+                  <UserCircle className="h-4 w-4 text-primary" />
+                  Jump to Me
                 </Button>
-                <Button 
-                  onClick={handleExportCSV} 
-                  variant="outline"
-                  className="flex gap-2"
-                >
-                  <Download className="h-4 w-4" /> 
-                  Export CSV
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+              )}
+              {isAdmin && currentData.length > 0 && (
+                <>
+                  <Button onClick={handleExportStyledExcel} disabled={exporting} className="gap-2" aria-label="Export Excel">
+                    {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                    <span className="hidden sm:inline">Export Excel</span>
+                  </Button>
+                  <Button onClick={handleExportCSV} variant="outline" className="gap-2" aria-label="Export CSV">
+                    <Download className="h-4 w-4" />
+                    <span className="hidden sm:inline">Export CSV</span>
+                  </Button>
+                </>
+              )}
+            </>
+          }
+        />
 
         <Tabs value={activeCategory} onValueChange={setActiveCategory}>
           <TabsList className="grid w-full grid-cols-4 lg:w-auto lg:inline-flex">
             {rankCategories.map((cat) => (
-              <TabsTrigger key={cat.id} value={cat.id} className="gap-2">
-                {cat.id === "GAD" ? <Building2 className="h-4 w-4" /> : <Users className="h-4 w-4" />}
+              <TabsTrigger key={cat.id} value={cat.id} className="gap-2 px-2 sm:px-3">
+                {cat.id === "GAD" ? <Building2 className="hidden h-4 w-4 sm:block" /> : <Users className="hidden h-4 w-4 sm:block" />}
                 {cat.label}
               </TabsTrigger>
             ))}
@@ -955,7 +601,7 @@ export default function Leaderboards() {
               ) : cat.id === "GAD" ? (
                 <div className="space-y-6">
                   {/* Database Statistics */}
-                  <Card className="bg-blue-50 border-blue-200">
+                  <Card className="rounded-2xl bg-blue-50 border-blue-200">
                     <CardHeader className="pb-2">
                       <CardTitle className="text-lg flex items-center gap-2 text-blue-700">
                         <Info className="h-5 w-5" />
@@ -963,7 +609,7 @@ export default function Leaderboards() {
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <div className="grid grid-cols-3 gap-4 text-sm">
+                      <div className="grid grid-cols-3 gap-2 text-xs sm:gap-4 sm:text-sm">
                         <div><p className="text-blue-600 font-medium">Total Cases</p><p className="text-xl font-bold text-blue-800">{dbStats.total}</p></div>
                         <div><p className="text-green-600 font-medium">With Premium</p><p className="text-xl font-bold text-green-800">{dbStats.withPremium}</p></div>
                         <div><p className="text-orange-600 font-medium">Zero Premium</p><p className="text-xl font-bold text-orange-800">{dbStats.withoutPremium}</p></div>
@@ -971,24 +617,18 @@ export default function Leaderboards() {
                     </CardContent>
                   </Card>
 
-                  {debugInfo && (
-                    <Card className="bg-yellow-50 border-yellow-200">
-                      <CardContent className="p-2"><p className="text-xs font-mono">{debugInfo}</p></CardContent>
-                    </Card>
-                  )}
-
                   {/* Total Production Card - Now only shows Approved + Pending (excludes Declined/Cancelled) */}
-                  <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20">
-                    <CardContent className="p-8">
-                      <div className="grid md:grid-cols-2 gap-8">
+                  <Card className="rounded-2xl bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20">
+                    <CardContent className="p-4 sm:p-8">
+                      <div className="grid gap-4 md:grid-cols-2 md:gap-8">
                         <div>
                           <p className="text-sm font-medium text-primary/80 mb-2">Total Group Production</p>
-                          <p className="text-4xl font-bold text-primary">{formatAFYC(totalGroupProduction)} AFYC</p>
+                          <p className="break-words text-2xl font-bold text-primary sm:text-4xl">{formatAFYC(totalGroupProduction)} AFYC</p>
                           <p className="text-sm text-muted-foreground mt-2">Across {totalGroupCases} active cases (Approved + Pending)</p>
                         </div>
                         <div>
                           <p className="text-sm font-medium text-primary/80 mb-2">Active Members</p>
-                          <p className="text-4xl font-bold text-primary">{activeMembersCount}</p>
+                          <p className="text-2xl font-bold text-primary sm:text-4xl">{activeMembersCount}</p>
                         </div>
                       </div>
                     </CardContent>
@@ -996,43 +636,43 @@ export default function Leaderboards() {
 
                   {/* Unattributed Production */}
                   {orphanedCases > 0 && (
-                    <Card className="border-2 border-orange-200 bg-orange-50/50">
+                    <Card className="rounded-2xl border-2 border-orange-200 bg-orange-50/50">
                       <CardHeader className="pb-2"><CardTitle className="text-lg flex items-center gap-2 text-orange-700"><AlertCircle className="h-5 w-5" />Unattributed Production</CardTitle></CardHeader>
-                      <CardContent><div className="flex items-center justify-between p-4 rounded-lg bg-white/50"><div><p className="text-sm font-medium text-orange-700">Cases without Agent Profiles</p><p className="text-xs text-orange-600 mt-1">These cases exist but are not linked to any agent profile</p></div><div className="text-right"><p className="text-lg font-bold text-orange-700">{formatAFYC(orphanedPremium)} AFYC</p><p className="text-xs text-orange-600">{orphanedCases} cases</p></div></div></CardContent>
+                      <CardContent><div className="flex flex-col gap-2 rounded-xl bg-white/50 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-medium text-orange-700">Cases without Agent Profiles</p><p className="text-xs text-orange-600 mt-1">These cases exist but are not linked to any agent profile</p></div><div className="sm:text-right"><p className="text-lg font-bold text-orange-700">{formatAFYC(orphanedPremium)} AFYC</p><p className="text-xs text-orange-600">{orphanedCases} cases</p></div></div></CardContent>
                     </Card>
                   )}
 
                   {/* Production Graph */}
-                  <Card>
-                    <CardHeader className="flex flex-row items-center justify-between">
+                  <Card className="rounded-2xl">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
                       <CardTitle className="text-lg">Production Trend</CardTitle>
-                      <Select value={timeFilter} onValueChange={(value: any) => setTimeFilter(value)}>
+                      <Select value={timeFilter} onValueChange={(value) => setTimeFilter(value as TimeFilter)}>
                         <SelectTrigger className="w-[120px]"><Calendar className="h-4 w-4 mr-2" /><SelectValue /></SelectTrigger>
                         <SelectContent><SelectItem value="day">Daily</SelectItem><SelectItem value="month">Monthly</SelectItem><SelectItem value="year">Yearly</SelectItem></SelectContent>
                       </Select>
                     </CardHeader>
-                    <CardContent><div className="h-[300px]"><ResponsiveContainer width="100%" height="100%"><LineChart data={productionData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip formatter={(value: any) => [`${formatAFYC(value)} AFYC`, 'Production']} /><Legend /><Line type="monotone" dataKey="total" stroke="#8884d8" name="Total Production" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div></CardContent>
+                    <CardContent className="px-2 sm:px-6"><div className="h-64 lg:h-80"><ResponsiveContainer width="100%" height="100%"><LineChart data={productionData} margin={{ left: -12, right: 8 }}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" tick={{ fontSize: 11 }} minTickGap={12} /><YAxis tick={{ fontSize: 11 }} width={56} /><Tooltip formatter={(value: number | string) => [`${formatAFYC(Number(value))} AFYC`, 'Production']} /><Legend /><Line type="monotone" dataKey="total" stroke="#8884d8" name="Total Production" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div></CardContent>
                   </Card>
 
                   {/* AD Production List */}
-                  <Card>
+                  <Card className="rounded-2xl">
                     <CardHeader><CardTitle className="text-lg">AD Production Summary (Includes recruited AGMs + Agents)</CardTitle></CardHeader>
                     <CardContent>
                       <div className="space-y-3">
                         {adProduction.length === 0 ? <div className="text-center py-8 text-muted-foreground">No AD data available</div> : 
                           adProduction.map((ad, index) => (
-                            <div key={ad.adCode} className="flex items-center gap-4 p-4 rounded-xl border bg-card hover:bg-accent/5 cursor-pointer transition-all" onClick={() => { setSelectedAD(ad); setDialogOpen(true); }}>
-                              <div className="flex items-center justify-center w-8">{getRankIcon(index + 1)}</div>
-                              <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center font-bold text-primary">{ad.adName.charAt(0)}</div>
-                              <div className="flex-1">
-                                <p className="font-bold">{ad.adName}</p>
+                            <div key={ad.adCode} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") { setSelectedAD(ad); setDialogOpen(true); } }} className="flex items-center gap-3 p-3 sm:gap-4 sm:p-4 rounded-xl border bg-card hover:bg-accent/5 cursor-pointer transition-all" onClick={() => { setSelectedAD(ad); setDialogOpen(true); }}>
+                              <div className="flex w-8 shrink-0 items-center justify-center">{getRankIcon(index + 1)}</div>
+                              <div className="hidden h-10 w-10 shrink-0 rounded-full bg-primary/10 items-center justify-center font-bold text-primary sm:flex">{ad.adName.charAt(0)}</div>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate font-bold">{ad.adName}</p>
                                 <p className="text-xs text-muted-foreground font-mono">{ad.adCode}</p>
                               </div>
-                              <div className="text-right">
-                                <p className="text-sm font-black text-primary">{formatAFYC(ad.totalPremium)} AFYC</p>
-                                <p className="text-xs text-muted-foreground">{ad.totalCases} cases • {ad.agms.length} AGMs • {ad.agents.length} agents</p>
+                              <div className="shrink-0 text-right">
+                                <p className="text-sm font-bold text-primary">{formatAFYC(ad.totalPremium)} AFYC</p>
+                                <p className="text-xs text-muted-foreground">{ad.totalCases} cases<span className="hidden sm:inline"> • {ad.agms.length} AGMs • {ad.agents.length} agents</span></p>
                               </div>
-                              <ChevronRight className="h-5 w-5 text-muted-foreground" />
+                              <ChevronRight className="hidden h-5 w-5 shrink-0 text-muted-foreground sm:block" />
                             </div>
                           ))
                         }
@@ -1043,47 +683,47 @@ export default function Leaderboards() {
               ) : cat.id === "AD" ? (
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-3">
-                    <Card className="shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
+                    <Card className="rounded-2xl shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
                       <div className="bg-primary/5 p-4 border-b"><h3 className="font-semibold text-primary">{cat.description} Rankings</h3></div>
-                      <CardContent className="p-8">
-                        <div className="flex flex-col md:flex-row items-end justify-center gap-8 mb-4">
+                      <CardContent className="p-4 sm:p-8">
+                        <div className="mb-4 flex flex-row items-end justify-center gap-3 sm:gap-8">
                           {currentData[1] && (
-                            <div className="flex flex-col items-center">
-                              <div className="w-20 h-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-xl mb-2 border-4 border-white shadow-md">
+                            <div className="flex min-w-0 flex-col items-center">
+                              <div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">
                                 {currentData[1].name.charAt(0)}
                               </div>
                               <Medal className="h-6 w-6 text-slate-400 mb-1" />
-                              <p className="font-semibold text-sm truncate max-w-[120px]">{currentData[1].name}</p>
+                              <p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[1].name}</p>
                               <p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[1].agentCode}</p>
-                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">
+                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">
                                 {formatAFYC(currentData[1].premium)} AFYC
                               </div>
                             </div>
                           )}
 
                           {currentData[0] && (
-                            <div className="flex flex-col items-center pb-6">
-                              <div className="w-28 h-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">
+                            <div className="flex min-w-0 flex-col items-center pb-6">
+                              <div className="h-20 w-20 sm:h-28 sm:w-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-2xl sm:text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">
                                 {currentData[0].name.charAt(0)}
                               </div>
-                              <Crown className="h-10 w-10 text-yellow-500 mb-1" />
-                              <p className="font-bold text-lg truncate max-w-[150px]">{currentData[0].name}</p>
+                              <Crown className="h-8 w-8 sm:h-10 sm:w-10 text-yellow-500 mb-1" />
+                              <p className="font-bold text-lg truncate max-w-[100px] sm:max-w-[150px]">{currentData[0].name}</p>
                               <p className="text-xs font-bold text-slate-400 mb-3">{currentData[0].agentCode}</p>
-                              <div className="bg-primary px-4 py-2 rounded-xl text-sm font-bold text-white shadow-lg">
+                              <div className="bg-primary px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap">
                                 {formatAFYC(currentData[0].premium)} AFYC
                               </div>
                             </div>
                           )}
 
                           {currentData[2] && (
-                            <div className="flex flex-col items-center">
-                              <div className="w-20 h-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-xl mb-2 border-4 border-white shadow-md">
+                            <div className="flex min-w-0 flex-col items-center">
+                              <div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">
                                 {currentData[2].name.charAt(0)}
                               </div>
                               <Award className="h-6 w-6 text-orange-400 mb-1" />
-                              <p className="font-semibold text-sm truncate max-w-[120px]">{currentData[2].name}</p>
+                              <p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[2].name}</p>
                               <p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[2].agentCode}</p>
-                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">
+                              <div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">
                                 {formatAFYC(currentData[2].premium)} AFYC
                               </div>
                             </div>
@@ -1093,7 +733,7 @@ export default function Leaderboards() {
                     </Card>
                   </div>
 
-                  <Card className="lg:col-span-3 shadow-soft border-none">
+                  <Card className="rounded-2xl lg:col-span-3 shadow-soft border-none">
                     <CardHeader><CardTitle className="text-lg">Full AD Leaderboard (Includes Hierarchy)</CardTitle></CardHeader>
                     <CardContent className="space-y-3">
                       {currentData.length === 0 ? (
@@ -1104,15 +744,15 @@ export default function Leaderboards() {
                             id={`user-${entry.agentCode}`}
                             key={entry.agentCode}
                             className={cn(
-                              "flex items-center gap-4 rounded-xl border p-4 transition-all hover:translate-x-1 scroll-mt-20",
+                              "flex items-center gap-3 rounded-xl border p-3 sm:gap-4 sm:p-4 transition-all hover:translate-x-1 scroll-mt-20",
                               entry.isCurrentUser ? "bg-primary/10 border-primary ring-1 ring-primary/20" : "bg-card border-slate-100",
                               entry.rank <= 3 && !entry.isCurrentUser && "bg-primary/[0.02] border-primary/10"
                             )}
                           >
-                            <div className="flex items-center justify-center w-8 italic text-slate-300 font-black text-sm">
+                            <div className="flex w-7 shrink-0 items-center justify-center text-sm font-bold text-muted-foreground">
                               {entry.rank}.
                             </div>
-                            <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center font-bold text-muted-foreground">
+                            <div className="hidden h-10 w-10 shrink-0 rounded-full bg-muted items-center justify-center font-bold text-muted-foreground sm:flex">
                               {entry.name.charAt(0)}
                             </div>
                             <div className="flex-1 min-w-0">
@@ -1121,11 +761,11 @@ export default function Leaderboards() {
                               </p>
                               <div className="flex items-center gap-2">
                                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">{entry.agentCode}</p>
-                                <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
+                                <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
                               </div>
                             </div>
-                            <div className="text-right">
-                              <p className="text-sm font-black">
+                            <div className="shrink-0 text-right">
+                              <p className="text-sm font-bold">
                                 {formatAFYC(entry.premium)} <span className="text-[10px] text-primary">AFYC</span>
                               </p>
                               <p className="text-[10px] text-muted-foreground font-bold uppercase">{entry.cases} cases</p>
@@ -1139,46 +779,46 @@ export default function Leaderboards() {
               ) : cat.id === "AGM" ? (
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-3">
-                    <Card className="shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
+                    <Card className="rounded-2xl shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
                       <div className="bg-primary/5 p-4 border-b"><h3 className="font-semibold text-primary">{cat.description}</h3></div>
-                      <CardContent className="p-8">
-                        <div className="flex flex-col md:flex-row items-end justify-center gap-8 mb-4">
-                          {agmProductionList[1] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{agmProductionList[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(agmProductionList[1].premium)} AFYC</div></div>)}
-                          {agmProductionList[0] && (<div className="flex flex-col items-center pb-6"><div className="w-28 h-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{agmProductionList[0].name.charAt(0)}</div><Crown className="h-10 w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[150px]">{agmProductionList[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{agmProductionList[0].agentCode}</p><div className="bg-primary px-4 py-2 rounded-xl text-sm font-bold text-white shadow-lg">{formatAFYC(agmProductionList[0].premium)} AFYC</div></div>)}
-                          {agmProductionList[2] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{agmProductionList[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(agmProductionList[2].premium)} AFYC</div></div>)}
+                      <CardContent className="p-4 sm:p-8">
+                        <div className="mb-4 flex flex-row items-end justify-center gap-3 sm:gap-8">
+                          {agmProductionList[1] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{agmProductionList[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(agmProductionList[1].premium)} AFYC</div></div>)}
+                          {agmProductionList[0] && (<div className="flex min-w-0 flex-col items-center pb-6"><div className="h-20 w-20 sm:h-28 sm:w-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-2xl sm:text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{agmProductionList[0].name.charAt(0)}</div><Crown className="h-8 w-8 sm:h-10 sm:w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[100px] sm:max-w-[150px]">{agmProductionList[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{agmProductionList[0].agentCode}</p><div className="bg-primary px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap">{formatAFYC(agmProductionList[0].premium)} AFYC</div></div>)}
+                          {agmProductionList[2] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{agmProductionList[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{agmProductionList[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{agmProductionList[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(agmProductionList[2].premium)} AFYC</div></div>)}
                         </div>
                       </CardContent>
                     </Card>
                   </div>
 
-                  <Card className="lg:col-span-3 shadow-soft border-none">
+                  <Card className="rounded-2xl lg:col-span-3 shadow-soft border-none">
                     <CardHeader><CardTitle className="text-lg">Full AGM Leaderboard (Includes recruited Agents)</CardTitle></CardHeader>
                     <CardContent className="space-y-3">
                       {agmProductionList.length === 0 ? (
                         <div className="text-center py-8 text-muted-foreground">No AGM data available</div>
                       ) : (
                         agmProductionList.map((agm, index) => (
-                          <div key={agm.agentCode} className="flex items-center gap-4 rounded-xl border p-4 transition-all hover:translate-x-1 cursor-pointer" onClick={() => { setSelectedAGM(agm); setAgmDialogOpen(true); }}>
-                            <div className="flex items-center justify-center w-8 italic text-slate-300 font-black text-sm">{index + 1}.</div>
-                            <div className="h-10 w-10 rounded-full bg-emerald-100 flex items-center justify-center font-bold text-emerald-700">{agm.name.charAt(0)}</div>
+                          <div key={agm.agentCode} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") { setSelectedAGM(agm); setAgmDialogOpen(true); } }} className="flex items-center gap-3 rounded-xl border p-3 sm:gap-4 sm:p-4 transition-all hover:translate-x-1 cursor-pointer" onClick={() => { setSelectedAGM(agm); setAgmDialogOpen(true); }}>
+                            <div className="flex w-7 shrink-0 items-center justify-center text-sm font-bold text-muted-foreground">{index + 1}.</div>
+                            <div className="hidden h-10 w-10 shrink-0 rounded-full bg-emerald-100 items-center justify-center font-bold text-emerald-700 sm:flex">{agm.name.charAt(0)}</div>
                             <div className="flex-1 min-w-0">
                               <p className="font-bold truncate text-sm uppercase">{agm.name}</p>
                               <div className="flex items-center gap-2">
                                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">{agm.agentCode}</p>
-                                <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">AGM</span>
+                                <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">AGM</span>
                               </div>
                               {agm.recruited_by && (
                                 <div className="flex items-center gap-1 mt-0.5">
                                   <UserPlus className="h-2.5 w-2.5 text-emerald-500" />
-                                  <p className="text-[9px] text-emerald-600">↑ Recruited by: {agm.recruited_by}</p>
+                                  <p className="truncate text-[10px] text-emerald-600">↑ Recruited by: {agm.recruited_by}</p>
                                 </div>
                               )}
                             </div>
-                            <div className="text-right">
-                              <p className="text-sm font-black text-emerald-600">{formatAFYC(agm.premium)} AFYC</p>
-                              <p className="text-[10px] text-muted-foreground font-bold uppercase">{agm.cases} cases • {agm.agents.length} agents</p>
+                            <div className="shrink-0 text-right">
+                              <p className="text-sm font-bold text-emerald-600">{formatAFYC(agm.premium)} AFYC</p>
+                              <p className="text-[10px] text-muted-foreground font-bold uppercase">{agm.cases} cases<span className="hidden sm:inline"> • {agm.agents.length} agents</span></p>
                             </div>
-                            <ChevronRight className="h-5 w-5 text-muted-foreground" />
+                            <ChevronRight className="hidden h-5 w-5 shrink-0 text-muted-foreground sm:block" />
                           </div>
                         ))
                       )}
@@ -1186,47 +826,47 @@ export default function Leaderboards() {
                   </Card>
                 </div>
               ) : currentData.length === 0 ? (
-                <div className="text-center py-20 bg-muted/20 rounded-xl border-2 border-dashed">
+                <div className="text-center py-20 bg-muted/20 rounded-2xl border-2 border-dashed">
                   <Trophy className="h-12 w-12 mx-auto mb-4 opacity-20" />
                   <p className="text-lg font-medium">No records found for this category</p>
                 </div>
               ) : (
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-3">
-                    <Card className="shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
+                    <Card className="rounded-2xl shadow-soft overflow-hidden border-none bg-gradient-to-br from-slate-50 to-slate-100">
                       <div className="bg-primary/5 p-4 border-b"><h3 className="font-semibold text-primary">{cat.description} Rankings</h3></div>
-                      <CardContent className="p-8">
-                        <div className="flex flex-col md:flex-row items-end justify-center gap-8 mb-4">
-                          {currentData[1] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{currentData[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{currentData[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(currentData[1].premium)} AFYC</div></div>)}
-                          {currentData[0] && (<div className="flex flex-col items-center pb-6"><div className="w-28 h-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{currentData[0].name.charAt(0)}</div><Crown className="h-10 w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[150px]">{currentData[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{currentData[0].agentCode}</p><div className="bg-primary px-4 py-2 rounded-xl text-sm font-bold text-white shadow-lg">{formatAFYC(currentData[0].premium)} AFYC</div></div>)}
-                          {currentData[2] && (<div className="flex flex-col items-center"><div className="w-20 h-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-xl mb-2 border-4 border-white shadow-md">{currentData[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[120px]">{currentData[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold border">{formatAFYC(currentData[2].premium)} AFYC</div></div>)}
+                      <CardContent className="p-4 sm:p-8">
+                        <div className="mb-4 flex flex-row items-end justify-center gap-3 sm:gap-8">
+                          {currentData[1] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{currentData[1].name.charAt(0)}</div><Medal className="h-6 w-6 text-slate-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[1].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[1].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(currentData[1].premium)} AFYC</div></div>)}
+                          {currentData[0] && (<div className="flex min-w-0 flex-col items-center pb-6"><div className="h-20 w-20 sm:h-28 sm:w-28 rounded-full bg-primary flex items-center justify-center text-white font-bold text-2xl sm:text-3xl mb-2 border-4 border-white shadow-xl ring-4 ring-primary/10">{currentData[0].name.charAt(0)}</div><Crown className="h-8 w-8 sm:h-10 sm:w-10 text-yellow-500 mb-1" /><p className="font-bold text-lg truncate max-w-[100px] sm:max-w-[150px]">{currentData[0].name}</p><p className="text-xs font-bold text-slate-400 mb-3">{currentData[0].agentCode}</p><div className="bg-primary px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap">{formatAFYC(currentData[0].premium)} AFYC</div></div>)}
+                          {currentData[2] && (<div className="flex min-w-0 flex-col items-center"><div className="h-14 w-14 sm:h-20 sm:w-20 rounded-full bg-orange-50 flex items-center justify-center text-orange-700 font-bold text-lg sm:text-xl mb-2 border-4 border-white shadow-md">{currentData[2].name.charAt(0)}</div><Award className="h-6 w-6 text-orange-400 mb-1" /><p className="font-semibold text-sm truncate max-w-[84px] sm:max-w-[120px]">{currentData[2].name}</p><p className="text-[10px] font-bold text-slate-400 mb-2">{currentData[2].agentCode}</p><div className="bg-white/80 backdrop-blur px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap">{formatAFYC(currentData[2].premium)} AFYC</div></div>)}
                         </div>
                       </CardContent>
                     </Card>
                   </div>
 
-                  <Card className="lg:col-span-3 shadow-soft border-none">
+                  <Card className="rounded-2xl lg:col-span-3 shadow-soft border-none">
                     <CardHeader><CardTitle className="text-lg">Full Leaderboard</CardTitle></CardHeader>
                     <CardContent className="space-y-3">
                       {currentData.map((entry) => (
-                        <div id={`user-${entry.agentCode}`} key={entry.agentCode} className={cn("flex items-center gap-4 rounded-xl border p-4 transition-all hover:translate-x-1 scroll-mt-20", entry.isCurrentUser ? "bg-primary/10 border-primary ring-1 ring-primary/20" : "bg-card border-slate-100", entry.rank <= 3 && !entry.isCurrentUser && "bg-primary/[0.02] border-primary/10")}>
-                          <div className="flex items-center justify-center w-8 italic text-slate-300 font-black text-sm">{entry.rank}.</div>
-                          <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center font-bold text-muted-foreground">{entry.name.charAt(0)}</div>
+                        <div id={`user-${entry.agentCode}`} key={entry.agentCode} className={cn("flex items-center gap-3 rounded-xl border p-3 sm:gap-4 sm:p-4 transition-all hover:translate-x-1 scroll-mt-20", entry.isCurrentUser ? "bg-primary/10 border-primary ring-1 ring-primary/20" : "bg-card border-slate-100", entry.rank <= 3 && !entry.isCurrentUser && "bg-primary/[0.02] border-primary/10")}>
+                          <div className="flex w-7 shrink-0 items-center justify-center text-sm font-bold text-muted-foreground">{entry.rank}.</div>
+                          <div className="hidden h-10 w-10 shrink-0 rounded-full bg-muted items-center justify-center font-bold text-muted-foreground sm:flex">{entry.name.charAt(0)}</div>
                           <div className="flex-1 min-w-0">
                             <p className={cn("font-bold truncate text-sm uppercase", entry.isCurrentUser && "text-primary")}>{entry.name} {entry.isCurrentUser && "(You)"}</p>
                             <div className="flex items-center gap-2">
                               <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">{entry.agentCode}</p>
-                              <span className="text-[8px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
+                              <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full">{entry.rank_title}</span>
                             </div>
                             {(entry.leader_name || entry.introducer_name) && (
                               <div className="flex items-center gap-1 mt-0.5">
                                 <UserPlus className="h-2.5 w-2.5 text-emerald-500" />
-                                <p className="text-[9px] text-emerald-600">↑ Recruited by: {entry.leader_name || entry.introducer_name}</p>
+                                <p className="truncate text-[10px] text-emerald-600">↑ Recruited by: {entry.leader_name || entry.introducer_name}</p>
                               </div>
                             )}
                           </div>
-                          <div className="text-right">
-                            <p className="text-sm font-black">{formatAFYC(entry.premium)} <span className="text-[10px] text-primary">AFYC</span></p>
+                          <div className="shrink-0 text-right">
+                            <p className="text-sm font-bold">{formatAFYC(entry.premium)} <span className="text-[10px] text-primary">AFYC</span></p>
                             <p className="text-[10px] text-muted-foreground font-bold uppercase">{entry.cases} cases</p>
                           </div>
                         </div>
@@ -1241,13 +881,13 @@ export default function Leaderboards() {
 
         {/* AD Details Dialog */}
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader><DialogTitle className="flex items-center gap-2"><Building2 className="h-5 w-5" />{selectedAD?.adName} - Agency Details (Includes recruited AGMs + Agents)</DialogTitle></DialogHeader>
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-4xl">
+            <DialogHeader><DialogTitle className="flex items-center gap-2 pr-6 text-left"><Building2 className="h-5 w-5 shrink-0" />{selectedAD?.adName} - Agency Details (Includes recruited AGMs + Agents)</DialogTitle></DialogHeader>
             {selectedAD && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Production</p><p className="text-2xl font-bold text-primary">{formatAFYC(selectedAD.totalPremium)} AFYC</p></CardContent></Card>
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Cases</p><p className="text-2xl font-bold text-primary">{selectedAD.totalCases}</p></CardContent></Card>
+                <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Production</p><p className="text-xl font-bold text-primary sm:text-2xl">{formatAFYC(selectedAD.totalPremium)} AFYC</p></CardContent></Card>
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Cases</p><p className="text-xl font-bold text-primary sm:text-2xl">{selectedAD.totalCases}</p></CardContent></Card>
                 </div>
                 
                 {selectedAD.agms.length > 0 && (
@@ -1255,7 +895,7 @@ export default function Leaderboards() {
                     <div className="bg-primary/10 p-3 border-b"><h4 className="font-semibold text-primary">AGMs Under {selectedAD.adName}</h4></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAD.agms.map((agm, idx) => (
-                        <div key={idx} className="p-3 hover:bg-muted/30 cursor-pointer" onClick={() => { setSelectedAGM(agm); setAgmDialogOpen(true); }}>
+                        <div key={idx} role="button" tabIndex={0} className="p-3 hover:bg-muted/30 cursor-pointer" onClick={() => { setSelectedAGM(agmProductionList.find((a) => a.agentCode === agm.agentCode) ?? agm); setAgmDialogOpen(true); }}>
                           <div className="flex justify-between items-center">
                             <div>
                               <p className="font-medium">{agm.name}</p>
@@ -1274,7 +914,8 @@ export default function Leaderboards() {
                 )}
                 
                 {selectedAD.agents.length > 0 && (
-                  <div className="border rounded-lg">
+                  <div className="border rounded-lg overflow-x-auto">
+                    <div className="min-w-[520px]">
                     <div className="bg-muted/50 p-3 border-b"><div className="grid grid-cols-12 gap-2 text-sm font-medium"><div className="col-span-3">Agent Name</div><div className="col-span-2">Agent Code</div><div className="col-span-2">Rank</div><div className="col-span-2 text-right">Cases</div><div className="col-span-3 text-right">Production</div></div></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAD.agents.map((agent, idx) => (
@@ -1282,12 +923,13 @@ export default function Leaderboards() {
                           <div className="grid grid-cols-12 gap-2 text-sm">
                             <div className="col-span-3 font-medium truncate">{agent.name}</div>
                             <div className="col-span-2 font-mono text-xs text-muted-foreground">{agent.agentCode}</div>
-                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[8px]">{agent.rank}</span></div>
+                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[10px]">{agent.rank}</span></div>
                             <div className="col-span-2 text-right font-bold">{agent.cases}</div>
                             <div className="col-span-3 text-right font-bold text-primary">{formatAFYC(agent.premium)}</div>
                           </div>
                         </div>
                       ))}
+                    </div>
                     </div>
                   </div>
                 )}
@@ -1298,13 +940,13 @@ export default function Leaderboards() {
 
         {/* AGM Details Dialog */}
         <Dialog open={agmDialogOpen} onOpenChange={setAgmDialogOpen}>
-          <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader><DialogTitle className="flex items-center gap-2"><Building2 className="h-5 w-5 text-emerald-600" />{selectedAGM?.name} - AGM Details (Recruited Agents)</DialogTitle></DialogHeader>
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-3xl">
+            <DialogHeader><DialogTitle className="flex items-center gap-2 pr-6 text-left"><Building2 className="h-5 w-5 shrink-0 text-emerald-600" />{selectedAGM?.name} - AGM Details (Recruited Agents)</DialogTitle></DialogHeader>
             {selectedAGM && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Production (Including Agents)</p><p className="text-2xl font-bold text-emerald-600">{formatAFYC(selectedAGM.premium)} AFYC</p></CardContent></Card>
-                  <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">Total Cases (Including Agents)</p><p className="text-2xl font-bold text-emerald-600">{selectedAGM.cases}</p></CardContent></Card>
+                <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Production (Including Agents)</p><p className="text-xl font-bold text-emerald-600 sm:text-2xl">{formatAFYC(selectedAGM.premium)} AFYC</p></CardContent></Card>
+                  <Card className="rounded-2xl"><CardContent className="p-3 sm:p-4"><p className="text-xs text-muted-foreground sm:text-sm">Total Cases (Including Agents)</p><p className="text-xl font-bold text-emerald-600 sm:text-2xl">{selectedAGM.cases}</p></CardContent></Card>
                 </div>
                 
                 {selectedAGM.recruited_by && (
@@ -1318,7 +960,8 @@ export default function Leaderboards() {
                 )}
                 
                 {selectedAGM.agents.length > 0 && (
-                  <div className="border rounded-lg">
+                  <div className="border rounded-lg overflow-x-auto">
+                    <div className="min-w-[520px]">
                     <div className="bg-muted/50 p-3 border-b"><div className="grid grid-cols-12 gap-2 text-sm font-medium"><div className="col-span-3">Agent Name</div><div className="col-span-2">Agent Code</div><div className="col-span-2">Rank</div><div className="col-span-2 text-right">Cases</div><div className="col-span-3 text-right">Production</div></div></div>
                     <div className="divide-y max-h-[300px] overflow-y-auto">
                       {selectedAGM.agents.map((agent, idx) => (
@@ -1326,18 +969,19 @@ export default function Leaderboards() {
                           <div className="grid grid-cols-12 gap-2 text-sm">
                             <div className="col-span-3 font-medium truncate">{agent.name}</div>
                             <div className="col-span-2 font-mono text-xs text-muted-foreground">{agent.agentCode}</div>
-                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[8px]">{agent.rank}</span></div>
+                            <div className="col-span-2 text-xs"><span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-full text-[10px]">{agent.rank}</span></div>
                             <div className="col-span-2 text-right font-bold">{agent.cases}</div>
                             <div className="col-span-3 text-right font-bold text-primary">{formatAFYC(agent.premium)}</div>
                           </div>
                           {agent.recruited_by && (
                             <div className="flex items-center gap-1 mt-1">
                               <UserPlus className="h-2 w-2 text-emerald-500" />
-                              <p className="text-[8px] text-emerald-600">Recruited by: {agent.recruited_by}</p>
+                              <p className="text-[11px] text-emerald-600">Recruited by: {agent.recruited_by}</p>
                             </div>
                           )}
                         </div>
                       ))}
+                    </div>
                     </div>
                   </div>
                 )}

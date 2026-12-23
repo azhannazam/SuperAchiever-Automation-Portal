@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardLayout from "@/components/layout/DashboardLayout";
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { supabase } from "@/integrations/supabase/client";
+import { PROFILE_COLUMNS, latestReportUpload } from "@/lib/profiles";
+import type { Database } from "@/integrations/supabase/types";
 import {
   FileText,
   CheckCircle2,
@@ -27,12 +29,18 @@ import {
   ChevronRight,
   AlertTriangle,
   AlertOctagon,
-  XCircle,
 } from "lucide-react";
-import { format, parseISO, isValid, startOfMonth, endOfMonth, startOfYear, endOfYear, differenceInDays } from "date-fns";
+import { differenceInDays } from "date-fns";
 import { SuperAchieverHeader } from "@/components/dashboard/SuperAchieverHeader";
 import { StatCardDetail } from "@/components/dashboard/StatCardDetail";
 import { LiveRankings } from "@/components/dashboard/LiveRankings";
+import { isApproved, isDeclined, isPending } from "@/lib/caseStatus";
+import { belongsTo, inPeriod, premiumOf, totalAFYC } from "@/lib/caseRules";
+import { mytMonthRange, mytToday, mytYearRange, parseDbDate } from "@/lib/myTime";
+import { isActiveAgent } from "@/lib/ranks";
+import { fetchAll } from "@/lib/fetchAll";
+import { CONTESTS, ContestData, type ContestResult, type QualityData, type Unit } from "@/lib/contests";
+import { loadQualityData } from "@/lib/contestUploads";
 
 import {
   Select,
@@ -42,31 +50,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-interface CaseData {
-  id: string;
-  policy_number: string;
-  client_name: string;
-  product_type: string | null;
-  premium: number | null;
-  status: string;
-  remark: string | null;
-  submission_date_timestamp: string;
-  enforce_date: string | null;
-  agent_id: string;
-  created_at: string;
-  entry_month: string | null;
-}
-
-interface Profile {
-  id: string;
-  agent_code: string;
-  full_name: string;
-  rank: string;
-  join_date: string;
-  status?: string;
-  cypr?: number;
-  attended_vb101?: boolean;
-}
+type CaseData = Database["public"]["Tables"]["cases"]["Row"];
+// Agents can't read emails (see lib/profiles.ts).
+type Profile = Omit<Database["public"]["Tables"]["profiles"]["Row"], "email">;
 
 interface Alert {
   id: string;
@@ -79,55 +65,12 @@ interface Alert {
   created_at: string;
 }
 
-interface Contest {
-  id: string;
-  name: string;
-  end_date: string;
-  description?: string;
-  rank?: number;
-  progress?: number;
-  target?: number;
-  achieved?: number;
-}
-
 interface StatDetail {
   title: string;
   value: string | number;
   subtitle?: string;
   details: { label: string; value: string | number }[];
 }
-
-// Helper function to check if a status is pending (includes postponed)
-const isPendingStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('pending') || 
-         statusLower.includes('underwriting') || 
-         statusLower.includes('counter') || 
-         statusLower.includes('payment') ||
-         statusLower.includes('postponed') ||
-         statusLower === 'entered';
-};
-
-// Helper function to check if status is approved/inforce
-const isApprovedStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('inforce') || 
-         statusLower.includes('approved') || 
-         statusLower.includes('issued');
-};
-
-// Helper function to check if status is declined/cancelled/rejected (excludes postponed)
-const isDeclinedStatus = (status: string): boolean => {
-  if (!status) return false;
-  const statusLower = status.toLowerCase();
-  return statusLower.includes('reject') || 
-         statusLower.includes('decline') || 
-         statusLower.includes('cancelled') ||
-         statusLower.includes('cancel');
-  // Note: 'postponed' is NOT included here - it's considered pending
-};
 
 // Helper functions
 const formatAFYC = (value: number | null): string => {
@@ -141,6 +84,30 @@ const formatAFYC = (value: number | null): string => {
 const formatNumber = (value: number): string => {
   return value.toLocaleString('en-MY');
 };
+
+const sumPremium = (list: CaseData[]) => list.reduce((s, c) => s + premiumOf(c), 0);
+
+/** Approved / pending / declined split of the cases that count in a period. */
+function summarizePeriod(cases: CaseData[], range: { start: Date; end: Date }) {
+  const inRangeCases = cases.filter((c) => inPeriod(c, range));
+  const approvedCases = inRangeCases.filter((c) => isApproved(c.status));
+  const pendingCases = inRangeCases.filter((c) => isPending(c.status));
+  const declinedCases = inRangeCases.filter((c) => isDeclined(c.status));
+  return {
+    // Total = every case in the period (approved + pending + declined + other),
+    // matching "Total Cases" on the Cases page.
+    totalCount: inRangeCases.length,
+    approved: approvedCases.length,
+    pending: pendingCases.length,
+    declined: declinedCases.length,
+    approvedPremium: sumPremium(approvedCases),
+    pendingPremium: sumPremium(pendingCases),
+    // AFYC = approved + pending only.
+    totalPremium: totalAFYC(inRangeCases),
+  };
+}
+
+const profileStatus = (p: Profile) => (p.status ?? "").trim().toLowerCase();
 
 // Month options
 const monthOptions = [
@@ -159,246 +126,115 @@ const monthOptions = [
 ];
 
 export default function Dashboard() {
-  const { user, role, isLoading } = useAuth();
+  const { user, isLoading, isAdmin } = useAuth();
   const navigate = useNavigate();
-  const [cases, setCases] = useState<CaseData[]>([]);
+  // Every case (rankings need everyone); "my cases" are derived below.
+  const [allCases, setAllCases] = useState<CaseData[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [contests, setContests] = useState<Contest[]>([]);
+  const [contestQuality, setContestQuality] = useState<Map<string, QualityData>>(new Map());
   const [loadingData, setLoadingData] = useState(true);
   const [lastUploadDate, setLastUploadDate] = useState<string | null>(null);
   const [selectedStat, setSelectedStat] = useState<StatDetail | null>(null);
-  const [apiConnected, setApiConnected] = useState(false);
   
   // Filter mode
   const [filterMode, setFilterMode] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState<number>(new Date().getMonth());
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number>(mytToday().month);
+  const [selectedYear, setSelectedYear] = useState<number>(mytToday().year);
   
   const [currentUserCode, setCurrentUserCode] = useState<string>("");
 
-  const isAdmin = role === "admin" || user?.email === "admin@superachiever.com";
-  const API_BASE_URL = "http://127.0.0.1:8000";
+  // Reporting period (Malaysia time). Filter mode = selected month/year.
+  const today = mytToday();
+  const currentYear = filterMode ? selectedYear : today.year;
+  const currentMonth = filterMode ? selectedMonth : today.month;
 
-  const getCurrentDate = () => {
-    if (filterMode) {
-      return new Date(selectedYear, selectedMonth, 1);
-    }
-    return new Date();
-  };
+  // Load data once auth (incl. role) is settled. Everyone gets the full case list;
+  // responses for a previous user are ignored.
+  useEffect(() => {
+    if (isLoading || !user) return;
+    let cancelled = false;
 
-  const currentDate = getCurrentDate();
-  const currentYear = currentDate.getFullYear();
-  const currentMonth = currentDate.getMonth();
-
-  const getCurrentMonthStart = (): string => {
-    const start = startOfMonth(currentDate);
-    return format(start, 'yyyy-MM-dd');
-  };
-
-  const getCurrentYearStart = (): string => {
-    const start = startOfYear(currentDate);
-    return format(start, 'yyyy-MM-dd');
-  };
-
-  const fetchCurrentUserCode = async () => {
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('agent_code')
-        .eq('id', user?.id)
-        .maybeSingle();
-      
-      if (data?.agent_code) {
-        setCurrentUserCode(data.agent_code);
+    const fetchDashboardData = async () => {
+      try {
+        setLoadingData(true);
+        const [{ data: me }, casesData, profilesData] = await Promise.all([
+          supabase.from("profiles").select("agent_code").eq("id", user.id).maybeSingle(),
+          fetchAll(() => supabase.from("cases").select("*").order("id")),
+          fetchAll(() => supabase.from("profiles").select(PROFILE_COLUMNS).order("id")),
+        ]);
+        if (cancelled) return;
+        // Persistency / CPD uploads for contest progress (optional: missing -> shown as "needs data").
+        loadQualityData()
+          .then((q) => { if (!cancelled) setContestQuality(q.data); })
+          .catch(() => undefined);
+        setCurrentUserCode(me?.agent_code ?? "");
+        setAllCases(casesData);
+        setProfiles(profilesData);
+      } catch (error) {
+        console.error(error);
+      } finally {
+        if (!cancelled) setLoadingData(false);
       }
-    } catch (err) {
-      console.error("Error fetching user code:", err);
-    }
-  };
+    };
+
+    fetchDashboardData();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isLoading]);
 
   useEffect(() => {
-    if (user) {
-      fetchCurrentUserCode();
-      fetchDashboardData();
-      fetchLastUploadDateFromAPI();
-      fetchContestsFromSupabase();
-    }
-  }, [user, role]);
+    if (!user) return;
 
-  const fetchLastUploadDateFromAPI = async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/history?limit=1`);
-      
-      if (response.ok) {
-        const historyData = await response.json();
-        if (historyData && historyData.length > 0) {
-          setLastUploadDate(historyData[0].uploadDate);
-          setApiConnected(true);
-          return;
-        }
+    const fetchLastUploadDateFromAPI = async () => {
+      try {
+        const latest = await latestReportUpload();
+        if (latest) setLastUploadDate(latest.date);
+      } catch (error) {
+        console.error("Error fetching last upload date:", error);
       }
-      
-      const { data, error } = await supabase
-        .from("reports_history")
-        .select("upload_date")
-        .order("upload_date", { ascending: false })
-        .limit(1);
-      
-      if (!error && data && data.length > 0) {
-        setLastUploadDate(data[0].upload_date);
-      }
-    } catch (error) {
-      console.error("Error fetching last upload date:", error);
-    }
-  };
+    };
 
-  const fetchContestsFromSupabase = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("contests")
-        .select("*")
-        .gte("end_date", new Date().toISOString())
-        .order("end_date", { ascending: true })
-        .limit(3);
-      
-      if (data && data.length > 0) {
-        const contestsWithProgress = data.map(contest => {
-          let progress = 0;
-          
-          if (contest.name === "NAIS Contest") {
-            const totalAfyc = cases.reduce((sum, c) => sum + (Number(c.premium) || 0), 0);
-            progress = Math.min(100, Math.round((totalAfyc / (contest.target || 100000)) * 100));
-          } else if (contest.name === "Etiqua Contest") {
-            progress = Math.min(100, Math.round((cases.length / (contest.target || 50)) * 100));
-          } else {
-            progress = Math.floor(Math.random() * 100);
-          }
-          
-          const rank = Math.floor(Math.random() * 5) + 1;
-          return { ...contest, progress, rank };
-        });
-        setContests(contestsWithProgress);
-      } else {
-        const totalAfyc = cases.reduce((sum, c) => sum + (Number(c.premium) || 0), 0);
-        const totalCases_ = cases.length;
-        
-        setContests([
-          { 
-            id: "1", 
-            name: "NAIS Contest", 
-            end_date: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString(), 
-            description: "Top AFYC performers",
-            target: 100000,
-            achieved: totalAfyc,
-            progress: Math.min(100, Math.round((totalAfyc / 100000) * 100)),
-            rank: 1
-          },
-          { 
-            id: "2", 
-            name: "Etiqua Contest", 
-            end_date: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
-            description: "Most cases submitted",
-            target: 50,
-            achieved: totalCases_,
-            progress: Math.min(100, Math.round((totalCases_ / 50) * 100)),
-            rank: 2
-          },
-          { 
-            id: "3", 
-            name: "New Agent Bonus", 
-            end_date: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString(),
-            description: "Bonus for new agents",
-            target: 30000,
-            achieved: totalAfyc,
-            progress: Math.min(100, Math.round((totalAfyc / 30000) * 100)),
-            rank: 3
-          },
-        ]);
-      }
-    } catch (error) {
-      console.error("Error fetching contests:", error);
-    }
-  };
+    fetchLastUploadDateFromAPI();
+  }, [user]);
 
-  const fetchDashboardData = async () => {
-    try {
-      setLoadingData(true);
-      
-      let allCases: any[] = [];
-      let page = 0;
-      const pageSize = 1000;
-      let hasMore = true;
+  // Admin sees every case; an agent sees the cases credited to them.
+  const cases = useMemo(
+    () => (isAdmin ? allCases : allCases.filter((c) => belongsTo(c, currentUserCode))),
+    [allCases, isAdmin, currentUserCode],
+  );
 
-      while (hasMore) {
-        const { data, error } = await supabase
-          .from("cases")
-          .select("*")
-          .order("submission_date_timestamp", { ascending: false })
-          .range(page * pageSize, (page + 1) * pageSize - 1);
+  // Real contest progress for the logged-in agent (rules in src/lib/contests.ts):
+  // running campaigns first, then the most recently ended ones.
+  const myContests = useMemo(() => {
+    if (!currentUserCode) return [];
+    const data = new ContestData(allCases, profiles, contestQuality);
+    const me = data.profile(currentUserCode);
+    if (!me) return [];
+    const now = new Date();
+    return CONTESTS
+      .map((def) => ({ def, result: def.evaluate(data, me), ended: now >= def.period.end }))
+      .filter((c) => c.result.eligible)
+      .sort((a, b) => Number(a.ended) - Number(b.ended) || b.def.period.end.getTime() - a.def.period.end.getTime())
+      .slice(0, 3);
+  }, [allCases, profiles, contestQuality, currentUserCode]);
 
-        if (error) throw error;
-        
-        if (data && data.length > 0) {
-          allCases = [...allCases, ...data];
-          page++;
-        }
-        
-        if (!data || data.length < pageSize) hasMore = false;
-      }
-
-      const { data: profilesData } = await supabase
-        .from("profiles")
-        .select("*");
-
-      if (profilesData) setProfiles(profilesData);
-
-      if (isAdmin) {
-        setCases(allCases);
-        const pendingAlerts = allCases
-          .filter(c => isPendingStatus(c.status))
-          .map(c => ({
-            id: c.id,
-            policy_number: c.policy_number,
-            client_name: c.client_name,
-            agent_id: c.agent_id,
-            status: c.status,
-            remark: c.remark,
-            submission_date_timestamp: c.submission_date_timestamp,
-            created_at: c.created_at,
-          }));
-        setAlerts(pendingAlerts);
-      } else {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('agent_code')
-          .eq('id', user?.id)
-          .maybeSingle();
-
-        if (profile?.agent_code) {
-          const userCases = allCases.filter(c => c.agent_id === profile.agent_code);
-          setCases(userCases);
-          const userAlerts = userCases
-            .filter(c => isPendingStatus(c.status))
-            .map(c => ({
-              id: c.id,
-              policy_number: c.policy_number,
-              client_name: c.client_name,
-              agent_id: c.agent_id,
-              status: c.status,
-              remark: c.remark,
-              submission_date_timestamp: c.submission_date_timestamp,
-              created_at: c.created_at,
-            }));
-          setAlerts(userAlerts);
-        }
-      }
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoadingData(false);
-    }
-  };
+  const alerts = useMemo<Alert[]>(
+    () =>
+      cases
+        .filter((c) => isPending(c.status))
+        .map((c) => ({
+          id: c.id,
+          policy_number: c.policy_number,
+          client_name: c.client_name,
+          agent_id: c.agent_id,
+          status: c.status,
+          remark: (c as CaseData & { remark?: string | null }).remark ?? null,
+          submission_date_timestamp: c.submission_date_timestamp,
+          created_at: c.created_at,
+        })),
+    [cases],
+  );
 
   if (isLoading) {
     return (
@@ -414,155 +250,44 @@ export default function Dashboard() {
 
   // Agent Stats
   const totalAgents = profiles.length;
-  const activeAgents = profiles.filter(p => p.status?.toLowerCase() === 'active').length;
-  const terminatedAgents = profiles.filter(p => p.status?.toLowerCase() === 'terminated').length;
-  const suspendedAgents = profiles.filter(p => p.status?.toLowerCase() === 'suspended').length;
+  const activeAgents = profiles.filter(isActiveAgent).length;
+  const terminatedAgents = profiles.filter(p => profileStatus(p) === 'terminated').length;
+  const suspendedAgents = profiles.filter(p => profileStatus(p) === 'suspended').length;
 
   // ============================================
-  // MTD CALCULATION
+  // MTD / YTD (Malaysia time). Approved cases count on their enforce date
+  // (falling back to submission date); others on submission date.
+  // YTD = 1 Jan .. end of the reporting month.
   // ============================================
-  
-  // MTD Approved/Inforce Cases (based on enforce_date)
-  const mtdApprovedCases = cases.filter((c) => {
-    if (!isApprovedStatus(c.status)) return false;
-    if (c.enforce_date) {
-      try {
-        const date = parseISO(c.enforce_date);
-        if (isValid(date)) {
-          return date.getMonth() === currentMonth && date.getFullYear() === currentYear;
-        }
-      } catch (e) {
-        console.error('Error parsing enforce date:', e);
-      }
-    }
-    return false;
-  });
-  
-  // MTD Pending Cases (based on submission_date_timestamp)
-  const mtdPendingCases = cases.filter((c) => {
-    if (!isPendingStatus(c.status)) return false;
-    if (c.submission_date_timestamp) {
-      try {
-        const date = parseISO(c.submission_date_timestamp);
-        if (isValid(date)) {
-          return date.getMonth() === currentMonth && date.getFullYear() === currentYear;
-        }
-      } catch (e) {
-        console.error('Error parsing submission date:', e);
-      }
-    }
-    return false;
-  });
-  
-  // MTD Declined/Cancelled Cases (based on submission_date_timestamp)
-  const mtdDeclinedCases = cases.filter((c) => {
-    if (!isDeclinedStatus(c.status)) return false;
-    if (c.submission_date_timestamp) {
-      try {
-        const date = parseISO(c.submission_date_timestamp);
-        if (isValid(date)) {
-          return date.getMonth() === currentMonth && date.getFullYear() === currentYear;
-        }
-      } catch (e) {
-        console.error('Error parsing submission date:', e);
-      }
-    }
-    return false;
-  });
-  
-  // MTD Total Cases (includes all)
-  const mtdTotalCases = [...mtdApprovedCases, ...mtdPendingCases, ...mtdDeclinedCases];
-  const mtdApproved = mtdApprovedCases.length;
-  const mtdPending = mtdPendingCases.length;
-  const mtdDeclined = mtdDeclinedCases.length;
-  
-  // MTD Premium calculations - Separate for Total AFYC card (only approved + pending)
-  const mtdApprovedPremium = mtdApprovedCases.reduce((s, c) => s + (Number(c.premium) || 0), 0);
-  const mtdPendingPremium = mtdPendingCases.reduce((s, c) => s + (Number(c.premium) || 0), 0);
-  const mtdDeclinedPremium = mtdDeclinedCases.reduce((s, c) => s + (Number(c.premium) || 0), 0);
-  
-  // Total AFYC for the card (ONLY approved + pending - excludes declined)
-  const mtdTotalPremium = mtdApprovedPremium + mtdPendingPremium;
+  const mtdRange = mytMonthRange(currentYear, currentMonth);
+  const ytdRange = { start: mytYearRange(currentYear).start, end: mtdRange.end };
+  const periodLabel = `${monthOptions[currentMonth]?.label} ${currentYear}`;
 
-  // ============================================
-  // YTD CALCULATION
-  // ============================================
-  
-  // YTD Approved/Inforce Cases (based on enforce_date)
-  const ytdApprovedCases = cases.filter((c) => {
-    if (!isApprovedStatus(c.status)) return false;
-    if (c.enforce_date) {
-      try {
-        const date = parseISO(c.enforce_date);
-        if (isValid(date)) {
-          return date.getFullYear() === currentYear;
-        }
-      } catch (e) {
-        console.error('Error parsing enforce date:', e);
-      }
-    }
-    return false;
-  });
-  
-  // YTD Pending Cases (based on submission_date_timestamp)
-  const ytdPendingCases = cases.filter((c) => {
-    if (!isPendingStatus(c.status)) return false;
-    if (c.submission_date_timestamp) {
-      try {
-        const date = parseISO(c.submission_date_timestamp);
-        if (isValid(date)) {
-          return date.getFullYear() === currentYear;
-        }
-      } catch (e) {
-        console.error('Error parsing submission date:', e);
-      }
-    }
-    return false;
-  });
-  
-  // YTD Declined/Cancelled Cases (based on submission_date_timestamp)
-  const ytdDeclinedCases = cases.filter((c) => {
-    if (!isDeclinedStatus(c.status)) return false;
-    if (c.submission_date_timestamp) {
-      try {
-        const date = parseISO(c.submission_date_timestamp);
-        if (isValid(date)) {
-          return date.getFullYear() === currentYear;
-        }
-      } catch (e) {
-        console.error('Error parsing submission date:', e);
-      }
-    }
-    return false;
-  });
-  
-  // YTD Total Cases (includes all)
-  const ytdTotalCases = [...ytdApprovedCases, ...ytdPendingCases, ...ytdDeclinedCases];
-  const ytdApproved = ytdApprovedCases.length;
-  const ytdPending = ytdPendingCases.length;
-  const ytdDeclined = ytdDeclinedCases.length;
-  
-  // YTD Premium calculations - Separate for Total AFYC card (only approved + pending)
-  const ytdApprovedPremium = ytdApprovedCases.reduce((s, c) => s + (Number(c.premium) || 0), 0);
-  const ytdPendingPremium = ytdPendingCases.reduce((s, c) => s + (Number(c.premium) || 0), 0);
-  const ytdDeclinedPremium = ytdDeclinedCases.reduce((s, c) => s + (Number(c.premium) || 0), 0);
-  
-  // Total AFYC for the card (ONLY approved + pending - excludes declined)
-  const ytdTotalPremium = ytdApprovedPremium + ytdPendingPremium;
+  const {
+    totalCount: mtdTotalCount,
+    approved: mtdApproved,
+    pending: mtdPending,
+    declined: mtdDeclined,
+    approvedPremium: mtdApprovedPremium,
+    pendingPremium: mtdPendingPremium,
+    totalPremium: mtdTotalPremium,
+  } = summarizePeriod(cases, mtdRange);
 
-  // Lifetime stats (all cases)
-  const totalCases = cases.length;
-  const totalApproved = cases.filter(c => isApprovedStatus(c.status)).length;
-  const totalPending = cases.filter(c => isPendingStatus(c.status)).length;
-  const totalDeclined = cases.filter(c => isDeclinedStatus(c.status)).length;
-  const totalPremium = cases.filter(c => isApprovedStatus(c.status) || isPendingStatus(c.status)).reduce((s, c) => s + (Number(c.premium) || 0), 0);
+  const {
+    totalCount: ytdTotalCount,
+    approved: ytdApproved,
+    pending: ytdPending,
+    declined: ytdDeclined,
+    approvedPremium: ytdApprovedPremium,
+    pendingPremium: ytdPendingPremium,
+    totalPremium: ytdTotalPremium,
+  } = summarizePeriod(cases, ytdRange);
 
-  // MTD Stats - Total Cases card shows total including declined, Total AFYC card shows only approved+pending
   const mtdStats = [
     {
       title: "MTD Cases",
-      value: formatNumber(mtdTotalCases.length),
-      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : format(currentDate, "MMMM yyyy"),
+      value: formatNumber(mtdTotalCount),
+      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : periodLabel,
       icon: <FileText className="h-6 w-6" />,
       variant: "default" as const,
       details: [
@@ -570,40 +295,40 @@ export default function Dashboard() {
         { label: "Pending", value: formatNumber(mtdPending) },
         { label: "Declined/Cancelled", value: formatNumber(mtdDeclined) },
         { label: "Total AFYC (Approved+Pending)", value: formatAFYC(mtdTotalPremium) },
-        { label: "Approval Rate", value: mtdTotalCases.length ? `${Math.round((mtdApproved / mtdTotalCases.length) * 100)}%` : "0%" },
-        { label: "Filter Period", value: `${monthOptions[currentMonth]?.label} ${currentYear}` },
+        { label: "Approval Rate", value: mtdTotalCount ? `${Math.round((mtdApproved / mtdTotalCount) * 100)}%` : "0%" },
+        { label: "Filter Period", value: periodLabel },
       ],
     },
     {
       title: "MTD Approved",
       value: formatAFYC(mtdApprovedPremium),
-      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : format(currentDate, "MMMM yyyy"),
+      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : periodLabel,
       icon: <CheckCircle2 className="h-6 w-6" />,
       variant: "success" as const,
       details: [
         { label: "Number of Cases", value: formatNumber(mtdApproved) },
         { label: "Total AFYC", value: formatAFYC(mtdApprovedPremium) },
         { label: "Average per Case", value: mtdApproved ? formatAFYC(mtdApprovedPremium / mtdApproved) : "0 AFYC" },
-        { label: "Approval Rate", value: mtdTotalCases.length ? `${Math.round((mtdApproved / mtdTotalCases.length) * 100)}%` : "0%" },
+        { label: "Approval Rate", value: mtdTotalCount ? `${Math.round((mtdApproved / mtdTotalCount) * 100)}%` : "0%" },
       ],
     },
     {
       title: "MTD Pending",
       value: formatAFYC(mtdPendingPremium),
-      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : format(currentDate, "MMMM yyyy"),
+      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : periodLabel,
       icon: <Clock className="h-6 w-6" />,
       variant: "warning" as const,
       details: [
         { label: "Number of Cases", value: formatNumber(mtdPending) },
         { label: "Total AFYC", value: formatAFYC(mtdPendingPremium) },
         { label: "Average per Case", value: mtdPending ? formatAFYC(mtdPendingPremium / mtdPending) : "0 AFYC" },
-        { label: "Pending Rate", value: mtdTotalCases.length ? `${Math.round((mtdPending / mtdTotalCases.length) * 100)}%` : "0%" },
+        { label: "Pending Rate", value: mtdTotalCount ? `${Math.round((mtdPending / mtdTotalCount) * 100)}%` : "0%" },
       ],
     },
     {
       title: "MTD Total AFYC",
       value: formatAFYC(mtdTotalPremium),
-      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : format(currentDate, "MMMM yyyy"),
+      subtitle: filterMode ? `${monthOptions[currentMonth]?.label} ${currentYear} (Filtered)` : periodLabel,
       icon: <DollarSign className="h-6 w-6" />,
       variant: "primary" as const,
       details: [
@@ -618,8 +343,8 @@ export default function Dashboard() {
   const ytdStats = [
     {
       title: "YTD Cases",
-      value: formatNumber(ytdTotalCases.length),
-      subtitle: filterMode ? `${currentYear} Year-to-Date (Filtered)` : `${currentYear} Year-to-Date`,
+      value: formatNumber(ytdTotalCount),
+      subtitle: filterMode ? `Year-to-Date to ${periodLabel} (Filtered)` : `${currentYear} Year-to-Date`,
       icon: <BarChart3 className="h-6 w-6" />,
       variant: "default" as const,
       details: [
@@ -627,14 +352,14 @@ export default function Dashboard() {
         { label: "Pending", value: formatNumber(ytdPending) },
         { label: "Declined/Cancelled", value: formatNumber(ytdDeclined) },
         { label: "Total AFYC (Approved+Pending)", value: formatAFYC(ytdTotalPremium) },
-        { label: "Approval Rate", value: ytdTotalCases.length ? `${Math.round((ytdApproved / ytdTotalCases.length) * 100)}%` : "0%" },
-        { label: "Filter Period", value: `${currentYear} Year-to-Date` },
+        { label: "Approval Rate", value: ytdTotalCount ? `${Math.round((ytdApproved / ytdTotalCount) * 100)}%` : "0%" },
+        { label: "Filter Period", value: `January – ${periodLabel}` },
       ],
     },
     {
       title: "YTD Approved",
       value: formatAFYC(ytdApprovedPremium),
-      subtitle: filterMode ? `${currentYear} Year-to-Date (Filtered)` : `${currentYear} Year-to-Date`,
+      subtitle: filterMode ? `Year-to-Date to ${periodLabel} (Filtered)` : `${currentYear} Year-to-Date`,
       icon: <CheckCircle2 className="h-6 w-6" />,
       variant: "success" as const,
       details: [
@@ -647,20 +372,20 @@ export default function Dashboard() {
     {
       title: "YTD Pending",
       value: formatAFYC(ytdPendingPremium),
-      subtitle: filterMode ? `${currentYear} Year-to-Date (Filtered)` : `${currentYear} Year-to-Date`,
+      subtitle: filterMode ? `Year-to-Date to ${periodLabel} (Filtered)` : `${currentYear} Year-to-Date`,
       icon: <Clock className="h-6 w-6" />,
       variant: "warning" as const,
       details: [
         { label: "Number of Cases", value: formatNumber(ytdPending) },
         { label: "Total AFYC", value: formatAFYC(ytdPendingPremium) },
         { label: "Average per Case", value: ytdPending ? formatAFYC(ytdPendingPremium / ytdPending) : "0 AFYC" },
-        { label: "Pending Rate", value: ytdTotalCases.length ? `${Math.round((ytdPending / ytdTotalCases.length) * 100)}%` : "0%" },
+        { label: "Pending Rate", value: ytdTotalCount ? `${Math.round((ytdPending / ytdTotalCount) * 100)}%` : "0%" },
       ],
     },
     {
       title: "YTD Total AFYC",
       value: formatAFYC(ytdTotalPremium),
-      subtitle: filterMode ? `${currentYear} Year-to-Date (Filtered)` : `${currentYear} Year-to-Date`,
+      subtitle: filterMode ? `Year-to-Date to ${periodLabel} (Filtered)` : `${currentYear} Year-to-Date`,
       icon: <TrendingUp className="h-6 w-6" />,
       variant: "primary" as const,
       details: [
@@ -673,7 +398,7 @@ export default function Dashboard() {
 
   // Custom Alert Component with color coding based on days pending
   const AlertItem = ({ alert }: { alert: Alert }) => {
-    const submissionDate = alert.submission_date_timestamp ? parseISO(alert.submission_date_timestamp) : null;
+    const submissionDate = alert.submission_date_timestamp ? parseDbDate(alert.submission_date_timestamp) : null;
     const daysPending = submissionDate ? differenceInDays(new Date(), submissionDate) : 0;
     const isUrgent = daysPending > 7;
     const isWarning = daysPending >= 3 && daysPending <= 7;
@@ -717,17 +442,17 @@ export default function Dashboard() {
           <div className="flex items-center gap-2">
             {styles.icon}
             <Badge className={styles.badge}>
-              {daysPending} days pending
+              {daysPending} {daysPending === 1 ? "day" : "days"} pending
             </Badge>
           </div>
           {isUrgent && (
-            <Badge className="bg-red-500 text-white text-[8px] font-black uppercase px-1.5 py-0.5">
+            <Badge className="bg-red-500 text-white text-[10px] font-bold uppercase px-1.5 py-0.5">
               URGENT
             </Badge>
           )}
         </div>
-        <p className="mt-1.5 text-sm font-medium">{alert.policy_number}</p>
-        <p className="text-xs text-muted-foreground">{alert.client_name}</p>
+        <p className="mt-1.5 break-words text-sm font-medium">{alert.policy_number}</p>
+        <p className="truncate text-xs text-muted-foreground">{alert.client_name}</p>
         <p className="text-xs text-muted-foreground mt-0.5">Agent: {alert.agent_id}</p>
         {alert.remark && (
           <p className="mt-1 text-xs text-warning flex items-center gap-1">
@@ -745,28 +470,28 @@ export default function Dashboard() {
         <SuperAchieverHeader lastUploadDate={lastUploadDate} />
 
         {/* Filter Toggle and Month Selector */}
-        <div className="flex items-center justify-between gap-4 p-4 bg-slate-50 rounded-lg border border-slate-200">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-3 rounded-2xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-h-10 items-center gap-2">
               <input
                 type="checkbox"
                 id="filterMode"
                 checked={filterMode}
                 onChange={(e) => setFilterMode(e.target.checked)}
-                className="w-4 h-4 text-primary rounded border-slate-300"
+                className="h-5 w-5 rounded border-input text-primary"
               />
-              <label htmlFor="filterMode" className="text-sm font-medium text-slate-700">
+              <label htmlFor="filterMode" className="text-sm font-medium">
                 Filter (Select Month / Year)
               </label>
             </div>
             
             {filterMode && (
-              <div className="flex items-center gap-3 ml-4">
+              <div className="flex flex-wrap items-center gap-3 sm:ml-2">
                 <Select
                   value={selectedMonth.toString()}
                   onValueChange={(value) => setSelectedMonth(parseInt(value))}
                 >
-                  <SelectTrigger className="w-32 h-8 text-sm">
+                  <SelectTrigger className="h-10 w-36 text-sm sm:h-8 sm:w-32" aria-label="Month">
                     <SelectValue placeholder="Month" />
                   </SelectTrigger>
                   <SelectContent>
@@ -783,7 +508,8 @@ export default function Dashboard() {
                     variant="outline"
                     size="sm"
                     onClick={() => setSelectedYear(selectedYear - 1)}
-                    className="h-8 w-8 p-0"
+                    className="h-10 w-10 p-0 sm:h-8 sm:w-8"
+                    aria-label="Previous year"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
@@ -792,7 +518,8 @@ export default function Dashboard() {
                     variant="outline"
                     size="sm"
                     onClick={() => setSelectedYear(selectedYear + 1)}
-                    className="h-8 w-8 p-0"
+                    className="h-10 w-10 p-0 sm:h-8 sm:w-8"
+                    aria-label="Next year"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </Button>
@@ -802,7 +529,7 @@ export default function Dashboard() {
           </div>
           
           {filterMode && (
-            <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-300">
+            <Badge variant="outline" className="self-start border-blue-300 bg-blue-50 text-blue-700 sm:self-auto">
               Filtering: {monthOptions[selectedMonth]?.label} {selectedYear}
             </Badge>
           )}
@@ -810,48 +537,48 @@ export default function Dashboard() {
 
         {/* Quick Stats Row for Admin */}
         {isAdmin && (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <Card className="bg-gradient-to-br from-blue-50 to-white">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <Card className="rounded-2xl bg-gradient-to-br from-blue-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-blue-600 font-medium">Total Agents</p>
-                    <p className="text-2xl font-bold text-blue-900">{formatNumber(totalAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-blue-600 sm:text-sm">Total Agents</p>
+                    <p className="text-2xl font-bold text-blue-900 sm:text-3xl">{formatNumber(totalAgents)}</p>
                   </div>
-                  <Users className="h-8 w-8 text-blue-500 opacity-50" />
+                  <Users className="hidden h-8 w-8 shrink-0 text-blue-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-gradient-to-br from-emerald-50 to-white">
+            <Card className="rounded-2xl bg-gradient-to-br from-emerald-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-emerald-600 font-medium">Active Agents</p>
-                    <p className="text-2xl font-bold text-emerald-900">{formatNumber(activeAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-emerald-600 sm:text-sm">Active Agents</p>
+                    <p className="text-2xl font-bold text-emerald-900 sm:text-3xl">{formatNumber(activeAgents)}</p>
                   </div>
-                  <Zap className="h-8 w-8 text-emerald-500 opacity-50" />
+                  <Zap className="hidden h-8 w-8 shrink-0 text-emerald-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-gradient-to-br from-rose-50 to-white">
+            <Card className="rounded-2xl bg-gradient-to-br from-rose-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-rose-600 font-medium">Terminated</p>
-                    <p className="text-2xl font-bold text-rose-900">{formatNumber(terminatedAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-rose-600 sm:text-sm">Terminated</p>
+                    <p className="text-2xl font-bold text-rose-900 sm:text-3xl">{formatNumber(terminatedAgents)}</p>
                   </div>
-                  <AlertCircle className="h-8 w-8 text-rose-500 opacity-50" />
+                  <AlertCircle className="hidden h-8 w-8 shrink-0 text-rose-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-gradient-to-br from-amber-50 to-white">
+            <Card className="rounded-2xl bg-gradient-to-br from-amber-50 to-white">
               <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-amber-600 font-medium">Suspended</p>
-                    <p className="text-2xl font-bold text-amber-900">{formatNumber(suspendedAgents)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-amber-600 sm:text-sm">Suspended</p>
+                    <p className="text-2xl font-bold text-amber-900 sm:text-3xl">{formatNumber(suspendedAgents)}</p>
                   </div>
-                  <Clock className="h-8 w-8 text-amber-500 opacity-50" />
+                  <Clock className="hidden h-8 w-8 shrink-0 text-amber-500 opacity-50 sm:block" />
                 </div>
               </CardContent>
             </Card>
@@ -860,20 +587,20 @@ export default function Dashboard() {
 
         {/* MTD Stats */}
         <div>
-          <div className="flex items-center gap-2 mb-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <Calendar className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Month-to-Date Performance
             </h2>
             <Badge variant="outline" className="text-xs">
-              {mtdTotalCases.length > 0 ? `${mtdTotalCases.length} Cases` : 'No Data'}
+              {mtdTotalCount > 0 ? `${mtdTotalCount} Cases` : 'No Data'}
             </Badge>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {mtdStats.map((stat, i) => (
               <div
                 key={stat.title}
-                className="cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                className="h-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
                 style={{ animationDelay: `${i * 100}ms` }}
                 onClick={() =>
                   setSelectedStat({
@@ -898,20 +625,20 @@ export default function Dashboard() {
 
         {/* YTD Stats */}
         <div>
-          <div className="flex items-center gap-2 mb-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Year-to-Date Performance
             </h2>
             <Badge variant="outline" className="text-xs">
-              {ytdTotalCases.length > 0 ? `${ytdTotalCases.length} Cases` : 'No Data'}
+              {ytdTotalCount > 0 ? `${ytdTotalCount} Cases` : 'No Data'}
             </Badge>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {ytdStats.map((stat, i) => (
               <div
                 key={stat.title}
-                className="cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                className="h-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
                 style={{ animationDelay: `${i * 100}ms` }}
                 onClick={() =>
                   setSelectedStat({
@@ -936,9 +663,9 @@ export default function Dashboard() {
 
         {/* Live Rankings + Alerts & Contests */}
         <div className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2">
+          <div className="min-w-0 lg:col-span-2">
             <LiveRankings 
-              cases={cases} 
+              cases={allCases} 
               profiles={profiles} 
               filterMode={filterMode} 
               selectedMonth={selectedMonth} 
@@ -949,7 +676,7 @@ export default function Dashboard() {
 
           <div className="space-y-6">
             {/* Alerts Card with Color Coding */}
-            <Card className="shadow-soft">
+            <Card className="rounded-2xl shadow-soft">
               <CardHeader className="flex flex-row items-center gap-2 pb-3">
                 <Bell className="h-5 w-5 text-warning" />
                 <CardTitle className="text-lg font-semibold">Alerts</CardTitle>
@@ -987,63 +714,41 @@ export default function Dashboard() {
             </Card>
 
             {/* Active Contests Card */}
-            <Card className="shadow-soft">
+            <Card className="rounded-2xl shadow-soft">
               <CardHeader className="flex flex-row items-center gap-2 pb-3">
                 <Trophy className="h-5 w-5 text-warning" />
                 <CardTitle className="text-lg font-semibold">Active Contests</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="space-y-2">
-                  {contests.map((contest) => {
-                    const daysLeft = Math.ceil(
-                      (new Date(contest.end_date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)
-                    );
-                    return (
-                      <div
-                        key={contest.id}
-                        className="cursor-pointer rounded-lg border p-2.5 transition-all duration-300 hover:bg-muted/50 hover:shadow-sm"
+                {loadingData ? (
+                  <p className="text-sm text-muted-foreground">Loading...</p>
+                ) : myContests.length > 0 ? (
+                  <div className="space-y-2">
+                    {myContests.map(({ def, result, ended }) => (
+                      <ContestProgressRow
+                        key={def.id}
+                        title={def.title}
+                        periodLabel={def.periodLabel}
+                        ended={ended}
+                        result={result}
                         onClick={() => navigate("/dashboard/contests")}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <p className="font-medium text-sm">{contest.name}</p>
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <Timer className="h-3 w-3 text-muted-foreground" />
-                              <p className="text-xs text-muted-foreground">
-                                Ends in {daysLeft} days
-                              </p>
-                            </div>
-                            {contest.description && (
-                              <p className="text-xs text-muted-foreground mt-0.5">{contest.description}</p>
-                            )}
-                          </div>
-                          <div className="text-right">
-                            <p className="text-sm font-semibold text-primary">
-                              #{contest.rank || Math.floor(Math.random() * 5) + 1}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              Your Rank
-                            </p>
-                          </div>
-                        </div>
-                        {contest.progress !== undefined && (
-                          <div className="mt-2">
-                            <div className="flex justify-between text-xs mb-0.5">
-                              <span className="text-muted-foreground">Progress</span>
-                              <span className="font-medium text-primary">{contest.progress}%</span>
-                            </div>
-                            <Progress value={contest.progress} className="h-1" />
-                            {contest.target && contest.achieved && (
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                {formatAFYC(contest.achieved)} / {formatAFYC(contest.target)}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-sm text-muted-foreground">
+                    <p>
+                      {isAdmin
+                        ? "See how many agents qualify for each 2026 campaign."
+                        : currentUserCode
+                          ? "You aren't eligible for any tracked campaign right now."
+                          : "Contest progress appears once your login is linked to your agent code."}
+                    </p>
+                    <Button variant="outline" size="sm" onClick={() => navigate("/dashboard/contests")}>
+                      Open contests
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -1059,5 +764,51 @@ export default function Dashboard() {
         details={selectedStat?.details || []}
       />
     </DashboardLayout>
+  );
+}
+
+const formatContestValue = (n: number, unit: Unit) =>
+  unit === "RM" ? `RM${Math.round(n).toLocaleString("en-MY")}` : unit === "%" ? `${Math.round(n)}%` : Math.round(n).toLocaleString("en-MY");
+
+function ContestProgressRow({ title, periodLabel, ended, result, onClick }: {
+  title: string;
+  periodLabel: string;
+  ended: boolean;
+  result: ContestResult;
+  onClick: () => void;
+}) {
+  const h = result.headline;
+  const pct = h && h.target > 0 ? Math.min(100, Math.round((h.current / h.target) * 100)) : 0;
+  const status = result.achieved
+    ? result.achieved.name
+    : result.tiers.some((t) => t.qualified === null) ? "Needs data" : "Not yet";
+  return (
+    <button
+      type="button"
+      className="w-full text-left rounded-lg border p-2.5 transition-all duration-300 hover:bg-muted/50 hover:shadow-sm"
+      onClick={onClick}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-medium text-sm">{title}</p>
+          <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+            <Timer className="h-3 w-3" />{ended ? "Ended" : "Running"} · {periodLabel}
+          </p>
+        </div>
+        <Badge variant={result.achieved ? "default" : "outline"} className="shrink-0 text-[10px]">{status}</Badge>
+      </div>
+      {h && (
+        <div className="mt-2">
+          <div className="flex justify-between text-xs mb-0.5">
+            <span className="text-muted-foreground">{h.label}</span>
+            <span className="font-medium text-primary">{pct}%</span>
+          </div>
+          <Progress value={pct} className="h-1" />
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {formatContestValue(h.current, h.unit)} / {formatContestValue(h.target, h.unit)}
+          </p>
+        </div>
+      )}
+    </button>
   );
 }

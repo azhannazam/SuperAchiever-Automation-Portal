@@ -1,6 +1,22 @@
-import { useEffect, useState } from "react";
-import { Calendar, Sparkles, Zap, Star } from "lucide-react";
-import { format } from "date-fns";
+import { useEffect, useMemo, useState } from "react";
+import { Calendar, Sparkles, Zap } from "lucide-react";
+import { parseDbDate } from "@/lib/myTime";
+
+/** "23 Dec 2026, 14:05" in Malaysia time. */
+function formatUploadTime(value: string): string | null {
+  const d = parseDbDate(value);
+  if (!d) return null;
+  return d.toLocaleString("en-GB", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+    hour12: false, timeZone: "Asia/Kuala_Lumpur",
+  });
+}
+
+// Decorative background shapes: random once per page load (not on every render).
+const makeShapes = (n: number) => Array.from({ length: n }, () => ({
+  size: Math.random() * 150 + 50, left: Math.random() * 100, top: Math.random() * 100,
+  delay: Math.random() * 5, duration: Math.random() * 15 + 10,
+}));
 
 interface SuperAchieverHeaderProps {
   lastUploadDate?: string | null;
@@ -10,6 +26,9 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
   const [displayText, setDisplayText] = useState("");
   const [typingComplete, setTypingComplete] = useState(false);
   const fullText = "SUPERACHIEVER";
+  const particles = useMemo(() => makeShapes(30), []);
+  const stars = useMemo(() => makeShapes(5), []);
+  const uploadText = lastUploadDate ? formatUploadTime(lastUploadDate) : null;
   
   useEffect(() => {
     let i = 0;
@@ -26,7 +45,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
   }, []);
 
   return (
-    <div className="relative mb-8 overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-900 p-8 shadow-2xl">
+    <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-900 p-5 shadow-2xl sm:p-8">
       {/* Animated Background Grid */}
       <div className="absolute inset-0 opacity-50">
         <div 
@@ -40,17 +59,18 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
       {/* Animated Floating Particles */}
       <div className="absolute inset-0 overflow-hidden">
-        {[...Array(30)].map((_, i) => (
+        {particles.map((p, i) => (
           <div
             key={i}
+            aria-hidden="true"
             className="absolute animate-float rounded-full bg-white/10"
             style={{
-              width: Math.random() * 150 + 50,
-              height: Math.random() * 150 + 50,
-              left: `${Math.random() * 100}%`,
-              top: `${Math.random() * 100}%`,
-              animationDelay: `${Math.random() * 5}s`,
-              animationDuration: `${Math.random() * 15 + 10}s`,
+              width: p.size,
+              height: p.size,
+              left: `${p.left}%`,
+              top: `${p.top}%`,
+              animationDelay: `${p.delay}s`,
+              animationDuration: `${p.duration}s`,
             }}
           />
         ))}
@@ -63,14 +83,15 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
       {/* Animated Shooting Stars */}
       <div className="absolute inset-0 overflow-hidden">
-        {[...Array(5)].map((_, i) => (
+        {stars.map((s, i) => (
           <div
             key={`star-${i}`}
+            aria-hidden="true"
             className="absolute h-0.5 w-32 animate-shoot-star bg-gradient-to-r from-transparent via-yellow-400 to-transparent"
             style={{
-              top: `${Math.random() * 100}%`,
-              left: `${Math.random() * 100}%`,
-              animationDelay: `${Math.random() * 10}s`,
+              top: `${s.top}%`,
+              left: `${s.left}%`,
+              animationDelay: `${s.delay * 2}s`,
               animationDuration: "2s",
             }}
           />
@@ -79,8 +100,8 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
       {/* Main Content */}
       <div className="relative z-10">
-        <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
-          <div className="space-y-0 text-center md:text-left">
+        <div className="flex flex-col items-center justify-between gap-6 xl:flex-row">
+          <div className="space-y-0 text-center xl:text-left">
             {/* Animated Badge */}
             <div className="mb-2 inline-flex animate-fade-in-up items-center gap-2 rounded-full bg-yellow-400/10 px-3 py-1 backdrop-blur-sm">
               <Sparkles className="h-3 w-3 animate-pulse text-yellow-400" />
@@ -89,7 +110,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
 
             {/* Main Title with Typing Effect - No bottom margin */}
             <div className="relative">
-              <h1 className="text-5xl font-black tracking-wider leading-tight md:text-8xl">
+              <h1 className="whitespace-nowrap text-2xl font-black leading-tight tracking-wider min-[400px]:text-3xl sm:text-5xl md:text-6xl 2xl:text-8xl">
                 {displayText.split('').map((char, index) => (
                   <span
                     key={index}
@@ -106,7 +127,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
                 ))}
                 {/* Animated Cursor - Hide when typing is complete */}
                 {!typingComplete && (
-                  <span className="inline-block h-12 w-1 animate-blink bg-yellow-400 align-middle" />
+                  <span className="inline-block h-6 w-1 animate-blink bg-yellow-400 align-middle sm:h-12" />
                 )}
               </h1>
             </div>
@@ -115,7 +136,7 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
             <div className="mt-0 h-1 w-0 animate-expand-width rounded-full bg-gradient-to-r from-yellow-400 via-yellow-300 to-amber-400" />
 
             {/* Subtitle with Animated Icons */}
-            <div className="flex items-center justify-center gap-2 pt-3 text-sm font-medium text-white/70 md:justify-start animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
+            <div className="flex items-center justify-center gap-2 pt-3 text-sm font-medium text-white/70 xl:justify-start animate-fade-in-up" style={{ animationDelay: "0.5s" }}>
               <Zap className="h-4 w-4 text-yellow-400 animate-pulse" />
               <span>Track. Perform. Excel.</span>
               <Zap className="h-4 w-4 text-yellow-400 animate-pulse" />
@@ -123,46 +144,29 @@ export function SuperAchieverHeader({ lastUploadDate }: SuperAchieverHeaderProps
           </div>
 
           {/* Last Upload Badge - Enhanced */}
-          {lastUploadDate && (
-            <div className="group relative animate-fade-in-right cursor-pointer">
+          {uploadText && (
+            <div className="group relative animate-fade-in-right">
               {/* Glow effect */}
               <div className="absolute -inset-0.5 rounded-full bg-gradient-to-r from-yellow-400 to-amber-500 opacity-0 blur transition duration-500 group-hover:opacity-75" />
               
               {/* Badge Content */}
-              <div className="relative flex items-center gap-3 rounded-full bg-blue-800/50 px-5 py-3 backdrop-blur-md transition-all duration-300 group-hover:scale-105 group-hover:bg-blue-800/70">
-                <div className="relative">
-                  <Calendar className="h-5 w-5 text-yellow-400" />
-                  <div className="absolute -right-1 -top-1 h-2 w-2 animate-ping rounded-full bg-yellow-400" />
-                </div>
+              <div className="relative flex items-center gap-3 rounded-full bg-blue-800/50 px-4 py-2.5 backdrop-blur-md sm:px-5 sm:py-3 transition-all duration-300 group-hover:scale-105 group-hover:bg-blue-800/70">
+                <Calendar className="h-5 w-5 text-yellow-400" />
                 <div className="flex flex-col">
                   <span className="text-xs font-medium text-white/60">Last Report 316 Upload</span>
-                  <span className="text-sm font-bold text-yellow-400">
-                    {format(new Date(lastUploadDate), "dd MMM yyyy, HH:mm")}
-                  </span>
+                  <span className="text-sm font-bold text-yellow-400">{uploadText}</span>
                 </div>
-                <Star className="h-4 w-4 text-yellow-400 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
               </div>
             </div>
           )}
         </div>
 
-        {/* Decorative Stats Row */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-4 border-t border-white/10 pt-4 md:justify-start">
-          {[
-            { label: "Real-time Updates", value: "Active" },
-            { label: "System Status", value: "Online" },
-            { label: "Data Sync", value: "Live" },
-          ].map((stat, idx) => (
-            <div
-              key={idx}
-              className="flex items-center gap-2 rounded-full bg-white/5 px-3 py-1 backdrop-blur-sm animate-fade-in-up"
-              style={{ animationDelay: `${0.7 + idx * 0.1}s` }}
-            >
-              <div className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
-              <span className="text-xs text-white/60">{stat.label}:</span>
-              <span className="text-xs font-semibold text-white">{stat.value}</span>
-            </div>
-          ))}
+        {/* Where the numbers come from (factual, no fake "live" indicators) */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-4 border-t border-white/10 pt-4 sm:mt-6 md:justify-start">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 rounded-2xl bg-white/5 px-3 py-1 text-center backdrop-blur-sm sm:rounded-full">
+            <span className="text-xs text-white/60">Figures are based on the latest Report 316 upload</span>
+            {!uploadText && <span className="text-xs font-semibold text-white">(no upload recorded yet)</span>}
+          </div>
         </div>
       </div>
 
