@@ -8,10 +8,35 @@ from __future__ import annotations
 
 import itertools
 import os
+import shutil
+import tempfile
 import zipfile
 from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
 
 HEADER_SCAN_ROWS = 30
+# Excel files often keep about a million blank but formatted rows below the data
+# (formatting applied to whole columns). After this many blank rows in a row the
+# table is taken to have ended, instead of reading to the bottom of the sheet.
+BLANK_RUN_LIMIT = 2000
+
+
+def _is_blank(row: Sequence[Any]) -> bool:
+    return all(v is None or (isinstance(v, str) and not v.strip()) for v in row)
+
+
+def until_blank_run(rows: Iterator[Sequence[Any]], limit: int = BLANK_RUN_LIMIT) -> Iterator[Sequence[Any]]:
+    """Yield rows, keeping blank rows inside the table, but stop after `limit` blank rows in a row."""
+    pending: List[Sequence[Any]] = []
+    for row in rows:
+        if _is_blank(row):
+            pending.append(row)
+            if len(pending) >= limit:
+                return
+            continue
+        if pending:
+            yield from pending
+            pending = []
+        yield row
 
 
 def _iter_xlsx(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
@@ -31,12 +56,29 @@ def _iter_xlsx(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
         handle.close()
 
 
+def _open_xlsb_sheet(wb: Any, index: int) -> Any:
+    """Like pyxlsb's Workbook.get_sheet, but copies the sheet to a temporary file in 1 MB
+    chunks. pyxlsb 1.0.10 reads the whole unpacked sheet into memory first; a real report
+    of 7 MB unpacks to ~280 MB, which alone exceeds a 512 MB free server at peak."""
+    try:
+        from pyxlsb.worksheet import Worksheet
+        name, target = wb._sheets[index][0], wb._sheets[index][1].split("/")
+        member = "xl/{}/{}".format(target[0], target[-1])
+        temp = tempfile.TemporaryFile()
+        with wb._zf.open(member, "r") as src:
+            shutil.copyfileobj(src, temp, 1024 * 1024)
+        temp.seek(0)
+        return Worksheet(name=name, fp=temp, rels_fp=None, stringtable=wb.stringtable, debug=wb._debug)
+    except (AttributeError, ImportError, TypeError):  # a different pyxlsb version
+        return wb.get_sheet(index + 1)
+
+
 def _iter_xlsb(path: str) -> Iterator[Tuple[str, Iterator[Sequence[Any]]]]:
     from pyxlsb import open_workbook
 
     with open_workbook(path) as wb:
-        for name in wb.sheets:
-            with wb.get_sheet(name) as sheet:
+        for index, name in enumerate(wb.sheets):
+            with _open_xlsb_sheet(wb, index) as sheet:
                 yield name, ([cell.v for cell in row] for row in sheet.rows(sparse=False))
 
 
@@ -152,7 +194,7 @@ def open_table(path: str, score_header: Callable[[List[str]], int], min_score: i
             if hint is None and _looks_like_header(headers):
                 hint = (idx, headers)
         if best_score >= min_score:
-            rest = itertools.chain(top[best_idx + 1:], rows)
+            rest = until_blank_run(itertools.chain(top[best_idx + 1:], rows))
             return SheetRows(sheet_name, best_idx + 1, best_headers, rest, owner=sheets)
         if hint:
             seen.append(f"'{sheet_name}' row {hint[0] + 1} has: {', '.join(h for h in hint[1] if h)[:200]}")
